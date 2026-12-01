@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+
+	"go.uber.org/zap"
 )
 
 func (a *App) handleV2BatchDisableUsers(w http.ResponseWriter, r *http.Request, _ Params) {
@@ -37,7 +39,8 @@ func (a *App) handleV2BatchToggleUsers(w http.ResponseWriter, r *http.Request, e
 
 	result, err := a.batchToggleUsers(r.Context(), req, enable, current(r).User.UID)
 	if err != nil {
-		failWithCode(w, http.StatusInternalServerError, ErrInternal, err.Error())
+		zap.L().Warn("v2 batch toggle users failed", zap.String("error", redactSensitiveText(err.Error())))
+		failWithCode(w, http.StatusInternalServerError, ErrInternal, "批量更新用户状态失败")
 		return
 	}
 
@@ -77,7 +80,8 @@ func (a *App) handleV2BatchRenewUsers(w http.ResponseWriter, r *http.Request, _ 
 
 	result, err := a.batchRenewUsers(r.Context(), req)
 	if err != nil {
-		failWithCode(w, http.StatusInternalServerError, ErrInternal, err.Error())
+		zap.L().Warn("v2 batch renew users failed", zap.String("error", redactSensitiveText(err.Error())))
+		failWithCode(w, http.StatusInternalServerError, ErrInternal, "批量续期失败")
 		return
 	}
 
@@ -110,7 +114,8 @@ func (a *App) handleV2BatchDeleteUsers(w http.ResponseWriter, r *http.Request, _
 
 	result, err := a.batchDeleteUsers(r.Context(), req, current(r).User.UID)
 	if err != nil {
-		failWithCode(w, http.StatusInternalServerError, ErrInternal, err.Error())
+		zap.L().Warn("v2 batch delete users failed", zap.String("error", redactSensitiveText(err.Error())))
+		failWithCode(w, http.StatusInternalServerError, ErrInternal, "批量删除用户失败")
 		return
 	}
 
@@ -154,7 +159,8 @@ func (a *App) handleV2BatchToggleEmby(w http.ResponseWriter, r *http.Request, en
 
 	result, err := a.batchToggleEmby(r.Context(), req, enable)
 	if err != nil {
-		failWithCode(w, http.StatusBadGateway, ErrEmbyNotConfigured, err.Error())
+		zap.L().Warn("v2 batch toggle emby failed", zap.String("error", redactSensitiveText(err.Error())))
+		failWithCode(w, http.StatusBadGateway, ErrEmbyNotConfigured, "Emby URL 或 API Token 未配置")
 		return
 	}
 
@@ -184,7 +190,8 @@ func (a *App) handleV2BatchRefreshStatus(w http.ResponseWriter, r *http.Request,
 
 	result, err := a.batchRefreshStatus(r.Context(), req)
 	if err != nil {
-		failWithCode(w, http.StatusInternalServerError, ErrInternal, err.Error())
+		zap.L().Warn("v2 batch refresh status failed", zap.String("error", redactSensitiveText(err.Error())))
+		failWithCode(w, http.StatusInternalServerError, ErrInternal, "批量刷新状态失败")
 		return
 	}
 

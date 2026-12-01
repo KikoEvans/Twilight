@@ -52,10 +52,17 @@ func New(rawURL string, poolSize int) (*Client, error) {
 	if !strings.Contains(addr, ":") {
 		addr += ":6379"
 	}
-	password, _ := u.User.Password()
+	password := ""
+	if u.User != nil {
+		password, _ = u.User.Password()
+	}
 	db := 0
 	if path := strings.Trim(u.Path, "/"); path != "" {
-		db, _ = strconv.Atoi(path)
+		parsedDB, convErr := strconv.Atoi(path)
+		if convErr != nil || parsedDB < 0 {
+			return nil, fmt.Errorf("invalid redis db %q", path)
+		}
+		db = parsedDB
 	}
 	if poolSize <= 0 {
 		poolSize = 16

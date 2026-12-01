@@ -226,10 +226,10 @@ func (a *App) blockRestrictedEmbyAdmin(w http.ResponseWriter, r *http.Request, r
 }
 
 func embyAdminRestrictionAllowed(method, requestPath string) bool {
-	if method == http.MethodPost && (requestPath == "/api/v1/auth/logout" || requestPath == "/api/v1/auth/logout/all") {
+	if method == http.MethodPost && (requestPath == "/api/v1/auth/logout" || requestPath == "/api/v1/auth/logout/all" || requestPath == "/api/v2/auth/logout" || requestPath == "/api/v2/auth/logout/all") {
 		return true
 	}
-	if method == http.MethodGet && (requestPath == "/api/v1/auth/me" || requestPath == "/api/v1/users/me") {
+	if method == http.MethodGet && (requestPath == "/api/v1/auth/me" || requestPath == "/api/v1/users/me" || requestPath == "/api/v2/auth/me") {
 		return true
 	}
 	return false

@@ -170,7 +170,8 @@ func (a *App) handleEmbyStats(w http.ResponseWriter, r *http.Request, _ Params) 
 	}
 	counts, err := a.embyLibraryCountsCached(r.Context())
 	if err != nil {
-		failWithCode(w, http.StatusBadGateway, ErrInternal, "获取 Emby 统计失败: "+err.Error())
+		zap.L().Warn("Emby stats failed", zap.String("error", redactSensitiveText(err.Error())))
+		failEmbyUpstream(w, http.StatusBadGateway, ErrInternal, "获取 Emby 统计失败", err)
 		return
 	}
 	ok(w, "OK", map[string]any{

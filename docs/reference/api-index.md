@@ -672,11 +672,11 @@ V2 用户端媒体资源（WebUI 媒体页使用）：
 | GET | `/api/v2/emby/items/{item_id}/image` | User | 后端代理 Emby `/Items/{id}/Images/Primary`（maxWidth=512、15s 超时、有体积上限）；`item_id` 须为 ≤128 位字母数字/`-`/`_`，内容类型须落在图片白名单内，否则 502。直出图片字节，带 ETag 与私有缓存 |
 | GET | `/api/v2/emby/sessions` | User | **只返回登录者自己**的 Emby 会话（按 `session.UserId == 本人 EmbyID` 过滤），不含 `user_name`、更不含他人会话；未绑定或读取失败返回空数组 |
 | GET | `/api/v2/emby/sessions/count` | User | 返回 `{active, total}`：正在播放数与全部会话数。只给数字，不含明细；读取失败返回 502 |
-| GET | `/api/v2/emby/urls` | User | 返回 `{lines:[{name,url}]}`（`EmbyURLList` + `EmbyPublicURL` 作为默认线路），不做角色过滤。与 `/system/emby-urls` 共用同一 handler；按规范约定应统一使用 `/system/emby-urls`（V1 的 `/emby/urls` 已返回 410 弃用） |
+| GET | `/api/v2/emby/urls` | User | 角色化线路下发：返回 `lines`、`whitelist_lines`、`requires_emby_account`、`requires_renewal`、`emby_disabled_by_expiry`；与 `/system/emby-urls` 共用同一 handler，按规范约定应统一使用 `/system/emby-urls`（V1 的 `/emby/urls` 已返回 410 弃用） |
 | POST | `/api/v2/emby/urls/probe` | User | 后端代发 HEAD 做线路测速（规避跨域与混合内容）：`{url}` 须命中已配置线路，白名单专属线路还需 Admin/Whitelist；经 SSRF 校验后探测 `<目标>/web/favicon.ico`，5s 超时，返回 `{status, latency_ms, http_status?}`。每用户每分钟限 20 次 |
 | GET | `/api/v2/system/emby-stats` | User | 库统计。关闭返回 `{enabled:false}`；已启用但未配置返回 `{enabled:true, configured:false}` 且**省略**计数字段（与 `/emby/stats` 返回零值不同）；否则返回三项计数，失败 502 |
 | GET | `/api/v2/system/emby-viewers` | User | 只返回在线总数 `{viewers}`，不暴露身份或在播条目；未配置或失败返回 0 |
-| GET | `/api/v2/system/emby-urls` | User | **推荐使用的线路下发入口**。与 `/emby/urls` 共用 handler，返回 `{lines:[{name,url}]}`；带角色过滤、对 Admin/Whitelist 追加 `whitelist_lines` 的版本见 `/admin/emby/urls` |
+| GET | `/api/v2/system/emby-urls` | User | **推荐使用的线路下发入口**。与 `/emby/urls` 共用 handler，未绑/已过期/禁用普通用户返回空线路并附带状态标志，Admin/Whitelist 追加 `whitelist_lines` |
 | POST | `/api/v2/system/emby-urls/probe` | User | 与 `/emby/urls/probe` 完全同义的推荐入口 |
 | GET | `/api/v2/admin/emby/now-playing` | Admin | 管理员专用的「谁在看什么」明细：`{viewers, items[]}`，含 `user_name` / `item_name` / `image_url` / 播放进度，并对最多 50 条批量补全剧集名与封面。**前端已不再调用，仅留给运维工具** |
 | GET | `/api/v2/admin/emby/sessions` | Admin | 管理员查看**全部**会话（不限本人）：含 `user_name`、`remote_endpoint`（IP）与 `local_user`（本地账号映射）；覆盖面比 `now-playing` 更广，包含未在播放的会话 |

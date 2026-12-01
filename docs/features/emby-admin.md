@@ -76,7 +76,7 @@
 
 | 方法 | 路径 | 鉴权 | 说明 |
 | ---- | ---- | ---- | ---- |
-| GET | `/api/v2/system/emby-urls` | User | **推荐入口**，`{lines:[{name,url}]}` |
+| GET | `/api/v2/system/emby-urls` | User | **推荐入口**，按账号与角色状态返回 `lines` / `whitelist_lines` 及限制标志 |
 | GET | `/api/v2/admin/emby/urls` | Admin | 角色化下发，对 Admin/Whitelist 追加 `whitelist_lines` |
 | POST | `/api/v2/system/emby-urls/probe` | User | 后端代发 HEAD 测速 |
 

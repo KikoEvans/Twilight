@@ -235,6 +235,11 @@ func (a *App) handleTwoFactorLogin(w http.ResponseWriter, r *http.Request, _ Par
 	}
 	result, err := a.completeVerifiedLogin(r, input, grant.User, grant.Version, grant.RequestHash)
 	if err != nil {
+		var failure *loginFailure
+		if errors.As(err, &failure) {
+			failWithCode(w, failure.Status, failure.Code, failure.Message)
+			return
+		}
 		a.twoFactorError(w, err)
 		return
 	}

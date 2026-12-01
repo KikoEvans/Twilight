@@ -15,12 +15,16 @@ package api
 //     不能私自增删（前端 admin/api-keys 直接消费）。
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/prejudice-studio/twilight/internal/store"
 )
+
+var errAPIKeyScopeExceeded = errors.New("api key scope exceeded")
 
 const (
 	apiKeyPermissionAccountRead  = "account:read"
@@ -51,20 +55,59 @@ func (a *App) handleLegacyAPIKeyStatus(w http.ResponseWriter, r *http.Request, _
 	ok(w, "OK", map[string]any{"enabled": u.LegacyAPIKeyStatus, "has_key": u.LegacyAPIKeyHash != ""})
 }
 
+func normalizeAPIKeyPermissionsInput(raw []string) ([]string, bool) {
+	allowed := defaultPermissions()
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, perm := range raw {
+		p := strings.TrimSpace(perm)
+		if p == "" || !slices.Contains(allowed, p) {
+			return nil, false
+		}
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out, len(out) > 0
+}
+
+func apiKeyPermissionsSubsetOf(perms, allowed []string) bool {
+	for _, perm := range perms {
+		if !slices.Contains(allowed, perm) {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *App) handleLegacyAPIKeyGenerate(w http.ResponseWriter, r *http.Request, _ Params) {
 	p := current(r)
+	viaAPIKey := p.Token == "" && p.APIKey.Enabled
+	callerPerms := effectiveAPIKeyPermissions(p.APIKey)
 	key := "key-" + randomCode(40)
 	prefix, suffix, _ := maskAPIKey(key)
 	u, err := a.store().UpdateUser(p.User.UID, func(u *store.User) error {
+		if viaAPIKey {
+			if len(u.LegacyPermissions) == 0 {
+				u.LegacyPermissions = append([]string(nil), callerPerms...)
+			} else if !apiKeyPermissionsSubsetOf(u.LegacyPermissions, callerPerms) {
+				return errAPIKeyScopeExceeded
+			}
+		} else if len(u.LegacyPermissions) == 0 {
+			u.LegacyPermissions = defaultPermissions()
+		}
 		u.LegacyAPIKeyHash = hashAPIKey(key)
 		u.LegacyAPIKeyPrefix = prefix
 		u.LegacyAPIKeySuffix = suffix
 		u.LegacyAPIKeyStatus = true
-		if len(u.LegacyPermissions) == 0 {
-			u.LegacyPermissions = defaultPermissions()
-		}
 		return nil
 	})
+	if errors.Is(err, errAPIKeyScopeExceeded) {
+		failWithCode(w, http.StatusForbidden, ErrAPIKeyPermissionDenied, "当前 API Key 权限不足，无法刷新包含更高权限的旧版密钥")
+		return
+	}
 	if statusFromError(w, err) {
 		return
 	}
@@ -96,9 +139,10 @@ func (a *App) handleLegacyAPIKeyPermissions(w http.ResponseWriter, r *http.Reque
 
 func (a *App) handleLegacyAPIKeyPermissionsUpdate(w http.ResponseWriter, r *http.Request, _ Params) {
 	payload := decodeMap(r)
-	permissions := stringSlice(payload["permissions"])
-	if len(permissions) == 0 {
-		permissions = defaultPermissions()
+	permissions, okPerms := normalizeAPIKeyPermissionsInput(stringSlice(payload["permissions"]))
+	if !okPerms {
+		failWithCode(w, http.StatusBadRequest, ErrBadRequest, "permissions 不能为空且仅允许有效的权限标识")
+		return
 	}
 	p := current(r)
 	_, err := a.store().UpdateUser(p.User.UID, func(u *store.User) error { u.LegacyPermissions = permissions; return nil })

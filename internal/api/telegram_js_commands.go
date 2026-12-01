@@ -208,6 +208,12 @@ func (a *App) telegramRunJSCustomCommandWithOptions(code string, c telegramComma
 			}
 		}
 		body := telegramSendMessageRequest{ChatID: chatID, Text: msgText, ParseMode: pm, DisableWebPagePreview: true}
+		if opts.Preview {
+			if len(logs) < 8 {
+				logs = append(logs, "sendMessage preview suppressed")
+			}
+			return vm.ToValue(1)
+		}
 		result, err := telegramPostResult[telegramMessageResult](a, opts.Context, "sendMessage", body, 20*time.Second)
 		if err != nil {
 			if len(logs) < 8 {

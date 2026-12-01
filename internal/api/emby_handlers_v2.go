@@ -2,12 +2,15 @@ package api
 
 import (
 	"net/http"
+
+	"go.uber.org/zap"
 )
 
 func (a *App) handleV2EmbyStats(w http.ResponseWriter, r *http.Request, _ Params) {
 	result, err := a.emby().stats(r.Context())
 	if err != nil {
-		failWithCode(w, http.StatusBadGateway, ErrInternal, "获取 Emby 统计失败: "+err.Error())
+		zap.L().Warn("v2 Emby stats failed", zap.String("error", redactSensitiveText(err.Error())))
+		failEmbyUpstream(w, http.StatusBadGateway, ErrInternal, "获取 Emby 统计失败", err)
 		return
 	}
 	ok(w, "OK", result)
@@ -100,15 +103,8 @@ func (a *App) handleV2EmbyUserSessions(w http.ResponseWriter, r *http.Request, _
 }
 
 func (a *App) handleV2EmbyURLs(w http.ResponseWriter, r *http.Request, _ Params) {
-	cfg := a.cfg()
-	lines := []map[string]string{}
-	for _, line := range cfg.EmbyURLList {
-		lines = append(lines, map[string]string{"name": line.Name, "url": line.URL})
-	}
-	if cfg.EmbyPublicURL != "" {
-		lines = append(lines, map[string]string{"name": "默认线路", "url": cfg.EmbyPublicURL})
-	}
-	ok(w, "OK", map[string]any{"lines": lines})
+	// 与 V1 /system/emby-urls 共用同一鉴权与准入守卫，避免绕过有效期、禁用态或缺失 whitelist_lines。
+	a.handleEmbyURLs(w, r, nil)
 }
 
 func (a *App) handleV2AdminEmbyURLs(w http.ResponseWriter, r *http.Request, _ Params) {

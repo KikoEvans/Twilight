@@ -8,7 +8,9 @@ const SAFE_BACKGROUND_ASSET_PATH = /^\/api\/v[12]\/users\/assets\/background\/[a
 export function sanitizeImageUrl(url?: string | null): string | undefined {
   if (!url) return undefined;
   const value = url.trim();
-  if (!value || !SAFE_IMAGE_URL.test(value)) return undefined;
+  if (!value || /[\u0000-\u001F\u007F]/.test(value) || value.startsWith("//") || value.startsWith("/\\") || !SAFE_IMAGE_URL.test(value)) {
+    return undefined;
+  }
   if (/^[a-zA-Z]:[\\/]/.test(value)) return undefined;
   return value;
 }

@@ -341,25 +341,6 @@ func (s *sessionStore) GetRecord(ctx context.Context, token string) (sessionReco
 		return sessionRecord{}, false
 	}
 
-	// 3. Try PostgreSQL (handles Redis restart scenario)
-	if db := s.pgDB(); db != nil {
-		var rec sessionRecord
-		err := db.QueryRowContext(ctx,
-			`SELECT uid, expires_at, device_id FROM twilight_sessions WHERE token = $1 AND expires_at > $2`,
-			key, time.Now().Unix()).Scan(&rec.UID, &rec.ExpiresAt, &rec.DeviceID)
-		if err == nil {
-			// Found in PG - re-populate Redis for future fast lookups
-			if s.redis != nil {
-				remainTTL := rec.ExpiresAt - time.Now().Unix()
-				if remainTTL > 0 {
-					payload, _ := json.Marshal(rec)
-					_ = s.redis.SetEX(ctx, s.prefix+key, int(remainTTL), string(payload))
-				}
-			}
-			return rec, true
-		}
-	}
-
 	return sessionRecord{}, false
 }
 

@@ -211,7 +211,11 @@ func (a *App) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request, para
 		if username := stringValue(payload, "username"); username != "" {
 			u.Username = username
 		}
-		if email := stringValue(payload, "email"); email != "" {
+		if email := strings.TrimSpace(stringValue(payload, "email")); email != "" {
+			if !strings.EqualFold(strings.TrimSpace(u.Email), email) {
+				u.EmailVerified = false
+				u.EmailVerifiedAt = 0
+			}
 			u.Email = email
 		}
 		return nil
@@ -449,9 +453,14 @@ func (a *App) handleAdminToggleEmby(w http.ResponseWriter, r *http.Request, para
 
 func (a *App) handleAdminUnbindEmby(w http.ResponseWriter, r *http.Request, params Params) {
 	uid, _ := int64Param(params, "uid")
+	actor := current(r).User.UID
 	target, okUser := a.store().User(uid)
 	if !okUser {
 		failWithCode(w, http.StatusNotFound, ErrUserNotFound, userNotFoundMessage)
+		return
+	}
+	if target.UID != actor && (target.Role == store.RoleAdmin || a.configuredAdminMatch(target.UID, target.Username)) {
+		failWithCode(w, http.StatusForbidden, ErrUserProtected, "不能解绑其他管理员的 Emby")
 		return
 	}
 	embyID := target.EmbyID
@@ -480,9 +489,14 @@ func (a *App) handleAdminUnbindEmby(w http.ResponseWriter, r *http.Request, para
 
 func (a *App) handleAdminForceUnbind(w http.ResponseWriter, r *http.Request, params Params) {
 	uid, _ := int64Param(params, "uid")
+	actor := current(r).User.UID
 	target, okUser := a.store().User(uid)
 	if !okUser {
 		failWithCode(w, http.StatusNotFound, ErrUserNotFound, userNotFoundMessage)
+		return
+	}
+	if target.UID != actor && (target.Role == store.RoleAdmin || a.configuredAdminMatch(target.UID, target.Username)) {
+		failWithCode(w, http.StatusForbidden, ErrUserProtected, "不能强制解绑其他管理员的绑定信息")
 		return
 	}
 	scope := strings.ToLower(stringValue(decodeMap(r), "scope"))
@@ -495,6 +509,7 @@ func (a *App) handleAdminForceUnbind(w http.ResponseWriter, r *http.Request, par
 	}
 	unbindTelegram := scope == "telegram" || scope == "both"
 	unbindEmby := scope == "emby" || scope == "both"
+	forceRebindTelegram := unbindTelegram && a.cfg().ForceBindTelegram
 	oldTelegramID := target.TelegramID
 	oldEmbyID := target.EmbyID
 	remoteDisabled := false
@@ -505,22 +520,36 @@ func (a *App) handleAdminForceUnbind(w http.ResponseWriter, r *http.Request, par
 			return
 		}
 	}
-	u, err := a.store().UpdateUser(uid, func(u *store.User) error {
-		if unbindTelegram {
-			u.TelegramID = 0
-			u.TelegramUsername = ""
-		}
-		if unbindEmby {
-			if oldEmbyID != "" && u.EmbyID != "" && u.EmbyID != oldEmbyID {
-				return store.ErrConflict
+	u := target
+	if unbindEmby || (unbindTelegram && !forceRebindTelegram) {
+		updated, err := a.store().UpdateUser(uid, func(u *store.User) error {
+			if unbindTelegram && !forceRebindTelegram {
+				u.TelegramID = 0
+				u.TelegramUsername = ""
 			}
-			u.EmbyID = ""
-			u.EmbyUsername = ""
+			if unbindEmby {
+				if oldEmbyID != "" && u.EmbyID != "" && u.EmbyID != oldEmbyID {
+					return store.ErrConflict
+				}
+				u.EmbyID = ""
+				u.EmbyUsername = ""
+			}
+			return nil
+		})
+		if statusFromError(w, err) {
+			return
 		}
-		return nil
-	})
-	if statusFromError(w, err) {
-		return
+		u = updated
+	}
+	embySuspended := false
+	if forceRebindTelegram {
+		updated, oldFromRebind, err := a.store().BeginAdminTelegramRebind(uid, actor)
+		if statusFromError(w, err) {
+			return
+		}
+		u = updated
+		oldTelegramID = oldFromRebind
+		embySuspended, _ = a.suspendEmbyForTelegramRebind(r.Context(), u)
 	}
 	if unbindTelegram {
 		a.cleanupUserTelegramResidue(uid, oldTelegramID)
@@ -532,12 +561,14 @@ func (a *App) handleAdminForceUnbind(w http.ResponseWriter, r *http.Request, par
 	if unbindEmby && oldEmbyID != "" {
 		changed = append(changed, "emby")
 	}
-	a.audit(r, "admin_force_unbind", "admin", uid, map[string]any{"changed": changed})
+	a.audit(r, "admin_force_unbind", "admin", uid, map[string]any{"changed": changed, "rebind_required": u.RebindingInProgress, "emby_suspended": embySuspended})
 	ok(w, "unbound", map[string]any{
 		"changed":              changed,
 		"changed_any":          len(changed) > 0,
 		"old":                  map[string]any{"telegram_id": nullableInt(oldTelegramID), "emby_id": emptyNil(oldEmbyID)},
 		"remote_emby_disabled": remoteDisabled,
+		"rebind_required":      u.RebindingInProgress,
+		"emby_suspended":       embySuspended,
 		"user":                 publicUser(u),
 	})
 }
