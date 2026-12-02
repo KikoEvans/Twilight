@@ -12,12 +12,14 @@
 >
 > **推荐部署方式**: 参见 [开发指南](development.md) 中的 Linux + systemd 部署说明。
 
-Twilight 提供完整的 Docker 支持，包含 PostgreSQL + Redis + Go 后端 + Next.js 前端的一键部署方案。
+Twilight 提供基于 Docker Compose 的部署编排，支持 PostgreSQL + Redis + Go 后端 + Next.js 前端；同时提供本地 `Dockerfile` 构建与 GitHub Actions（GHCR）在线编译两种方式。
 
 ## 目录
 
 - [前置要求](#前置要求)
 - [快速开始](#快速开始)
+  - [方式 A：使用 GitHub 在线编译的 GHCR 镜像](#方式-a使用-github-在线编译的-ghcr-镜像)
+  - [方式 B：使用 Dockerfile 本地构建打包](#方式-b使用-dockerfile-本地构建打包)
 - [架构说明](#架构说明)
 - [服务详解](#服务详解)
 - [配置管理](#配置管理)
@@ -41,7 +43,7 @@ Twilight 提供完整的 Docker 支持，包含 PostgreSQL + Redis + Go 后端 +
 ### 1. 克隆项目
 
 ```bash
-git clone https://github.com/Prejudice-Studio/Twilight.git
+git clone https://github.com/KikoEvans/Twilight.git
 cd Twilight
 ```
 
@@ -69,12 +71,33 @@ vim .env
 
 ### 4. 启动服务
 
+#### 方式 A：使用 GitHub 在线编译的 GHCR 镜像
+
+上游默认未发布现成 Docker 镜像，但仓库内已配置 `.github/workflows/docker.yml`。推送代码到 `main` 分支、发布 `v*` 标签或在 GitHub Actions 页面手动运行 `Docker` workflow 后，会自动在线构建 `linux/amd64`、`linux/arm64` 多架构镜像并推送至 GitHub Container Registry（GHCR）：
+
+- `ghcr.io/<owner>/twilight-backend:latest`（本仓库为 `ghcr.io/kikoevans/twilight-backend:latest`）
+- `ghcr.io/<owner>/twilight-webui:latest`（本仓库为 `ghcr.io/kikoevans/twilight-webui:latest`）
+
+> **注意**：首次推送后，若 GitHub Packages 为私有包，需在对应 Package 的 `Package settings` 中将可见性设为 `Public`，或先在服务器上执行 `docker login ghcr.io`。如用于其他 fork，可在 `.env` 中设置 `GHCR_OWNER=你的GitHub用户名（全小写）`。
+
+```bash
+# 拉取在线编译好的镜像并启动
+docker compose -f docker-compose.ghcr.yml pull
+docker compose -f docker-compose.ghcr.yml up -d
+```
+
+#### 方式 B：使用 Dockerfile 本地构建打包
+
 ```bash
 # 构建镜像并启动
 docker compose up -d --build
 
-# 生产环境建议叠加只读根文件系统与资源限制
+# 生产环境建议叠加资源限制与多进程配置注释说明
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+
+# 如需单独构建后端或前端镜像
+docker build -t twilight-backend:latest .
+docker build -t twilight-webui:latest -f webui/Dockerfile webui/
 
 # 查看日志
 docker compose logs -f
@@ -82,6 +105,8 @@ docker compose logs -f
 # 查看运行状态
 docker compose ps
 ```
+
+> **提示**：务必在执行 `docker compose up` **之前** 创建 `config.toml` 文件，否则 Docker 会将其自动挂载成一个空目录并导致启动失败。如果仅在内网通过纯 HTTP（如 `http://192.168.1.10:3000`）访问，请先将 `config.toml` 中的 `session_cookie_secure` 改为 `false`（走 HTTPS 反向代理时再改回 `true`）。
 
 ### 5. 初次访问
 
@@ -140,10 +165,10 @@ docker compose ps
 
 ### Next.js 前端 (`webui`)
 
-- 构建: `webui/Dockerfile`，Next.js `output: "standalone"`，运行 `node server.js`
+- 构建: `webui/Dockerfile`，Next.js `output: "standalone"`，运行 `node server.js`（镜像内固定 `HOSTNAME=0.0.0.0`）
 - 端口: 容器内 `3000`
 - 浏览器直连 Go API 的客户端应用：会话走 HttpOnly Cookie，浏览器不持有后端凭据
-- `NEXT_PUBLIC_API_URL` 是**构建期**变量，会被打进 bundle；留空时由同源 rewrite 代理 `/api/*` 到后端
+- `NEXT_PUBLIC_API_URL` 与 `BACKEND_URL` 都会在 **Next.js 构建期**写入产物（`rewrites()` 在 `next build` 时固化）；`webui/Dockerfile` 默认把 `BACKEND_URL` 设为 `http://twilight:5000`，以适配同源 Compose 网络。如需修改，请在本地重新 `docker compose build webui` 或改由前置 Nginx/Caddy 直接分流 `/api/`。
 
 ## 配置管理
 
@@ -257,10 +282,12 @@ NEXT_PUBLIC_API_URL=
 ### 更新镜像
 
 ```bash
-# 拉取最新代码
-git pull
+# 若使用 GHCR 在线编译镜像：
+docker compose -f docker-compose.ghcr.yml pull
+docker compose -f docker-compose.ghcr.yml up -d
 
-# 重新构建并重启
+# 若使用本地构建：
+git pull
 docker compose up -d --build
 
 # 或仅重建特定服务
@@ -297,7 +324,7 @@ docker compose exec twilight curl -fsS http://127.0.0.1:5000/api/v1/system/healt
 # 预期响应为 API liveness；数据库和 Emby 健康检查仍使用独立接口。
 ```
 
-Compose 已为所有服务配置 `init: true`、`stop_grace_period: 30s`、`no-new-privileges` 和 Docker JSON 日志轮转。生产覆写文件额外启用后端只读根文件系统、临时 `/tmp` 与资源上限。
+Compose 已为所有服务配置 `init: true`、`stop_grace_period: 30s`、`no-new-privileges` 和 Docker JSON 日志轮转。生产覆写文件 `docker-compose.prod.yml` 额外设置了各服务的 CPU/内存上限及多进程拆分模板（因 Go 后端启动配置锁需在 `/app` 目录创建 `config.toml.write.lock`，未对后端容器开启根文件系统只读）。
 
 ## 故障排查
 
@@ -321,7 +348,7 @@ docker compose exec postgres pg_isready -U twilight
 docker compose exec webui env | grep BACKEND_URL
 
 # 从前端容器测试后端可达性
-docker compose exec webui wget -qO- http://twilight:5000/api/v1/system/health
+docker compose exec webui node -e "fetch('http://twilight:5000/api/v1/system/health').then(async r => console.log(r.status, await r.text()))"
 ```
 
 ### 容器不断重启

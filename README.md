@@ -6,7 +6,7 @@
 
 **Emby / Jellyfin 用户与服务管理面板**
 
-[快速开始](#快速开始) · [功能](#主要功能) · [文档](docs/README.md) · [问题反馈](https://github.com/Prejudice-Studio/Twilight/issues)
+[快速开始](#快速开始) · [Docker 部署](#docker-部署) · [功能](#主要功能) · [文档](docs/README.md) · [问题反馈](https://github.com/KikoEvans/Twilight/issues)
 
 </div>
 
@@ -25,7 +25,7 @@ Twilight 提供用户与账号管理、注册码、工单、求片、Telegram Bo
 生产部署推荐 Linux + systemd。完整步骤、配置与反向代理说明见[安装部署指南](docs/guides/install.md)。
 
 ```bash
-git clone https://github.com/Prejudice-Studio/Twilight.git
+git clone https://github.com/KikoEvans/Twilight.git
 cd Twilight
 cp config.production.toml config.toml
 # 编辑 config.toml：设置 PostgreSQL、管理员和所需的集成密钥
@@ -34,6 +34,55 @@ sudo bash deploy/setup-systemd.sh --no-build
 ```
 
 首次启动前需准备 PostgreSQL，并通过 `Admin.uids` / `Admin.usernames` 指定管理员，或按安装指南启用一次性初始化向导。
+
+## Docker 部署
+
+> ⚠️ **注意**：生产环境官方优先推荐上方的 **Linux + systemd** 原生部署；以下 Docker 方案由社区/AI 整理维护，使用前请先自行测试并做好数据备份。
+
+项目包含后端 [Dockerfile](Dockerfile)、前端 [webui/Dockerfile](webui/Dockerfile)、[docker-compose.yml](docker-compose.yml)（本地构建）与 [docker-compose.ghcr.yml](docker-compose.ghcr.yml)（拉取 GitHub 在线编译镜像）。详细配置、反向代理与排障请见 [Docker 部署指南](docs/guides/docker.md)。
+
+### 方式一：使用 GitHub 在线编译的 GHCR 镜像
+
+上游默认未提供预编译 Docker 镜像，但本仓库已配置 [GitHub Actions 工作流](.github/workflows/docker.yml)。将代码推送到 GitHub `main` 分支、打 `v*` 标签或手动触发 `Docker` workflow 后，会自动在线构建 `linux/amd64` 与 `linux/arm64` 双架构镜像并推送到：
+
+- `ghcr.io/kikoevans/twilight-backend:latest`
+- `ghcr.io/kikoevans/twilight-webui:latest`
+
+> 若 GitHub Packages 默认为私有，请先在仓库对应 Package 设置中改为 `Public`，或先执行 `docker login ghcr.io`。
+
+```bash
+git clone https://github.com/KikoEvans/Twilight.git
+cd Twilight
+cp deploy/docker/config.docker.toml config.toml
+cp deploy/docker/.env.example .env
+# 编辑 config.toml（填写 Emby 等信息；内网纯 HTTP 访问需把 session_cookie_secure 改为 false）
+# 编辑 .env（必须设置 POSTGRES_PASSWORD）
+docker compose -f docker-compose.ghcr.yml pull
+docker compose -f docker-compose.ghcr.yml up -d
+```
+
+### 方式二：使用 Dockerfile 本地构建打包
+
+```bash
+git clone https://github.com/KikoEvans/Twilight.git
+cd Twilight
+cp deploy/docker/config.docker.toml config.toml
+cp deploy/docker/.env.example .env
+# 编辑 config.toml 与 .env（必须设置 POSTGRES_PASSWORD）
+docker compose up -d --build
+```
+
+也可以单独构建镜像：
+
+```bash
+# 后端镜像
+docker build -t twilight-backend:latest .
+
+# 前端镜像（默认通过 Docker 内网 http://twilight:5000 代理 /api/*）
+docker build -t twilight-webui:latest -f webui/Dockerfile webui/
+```
+
+启动后访问 `http://localhost:3000`（可在 `.env` 中通过 `WEBUI_PORT` 修改端口）。
 
 ## 开发
 

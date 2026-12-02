@@ -45,10 +45,10 @@ services:
         reservations:
           cpus: "0.5"
           memory: 256M
-    read_only: true
-    tmpfs:
-      - /tmp:size=64M
-    # volumes with read_only override for writable paths
+    # Note: config.ReadLocked() creates /app/config.toml.write.lock beside config.toml,
+    # so enabling read_only: true on /app would fail at startup with EROFS.
+    # read_only: true
+    # volumes with writable paths for uploads and backups
     volumes:
       - ./config.toml:/app/config.toml:ro
       - twilight_uploads:/app/uploads:rw

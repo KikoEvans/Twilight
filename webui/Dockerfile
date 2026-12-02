@@ -18,17 +18,19 @@ FROM node:22-bookworm-slim AS build
 
 WORKDIR /app
 
-# Next.js bakes NEXT_PUBLIC_* into the browser bundle, so this must be present at
-# build time. Leave it empty for a same-origin deployment: the browser then calls
-# its own /api/* and next.config.mjs rewrites that to BACKEND_URL at runtime.
+# Next.js bakes NEXT_PUBLIC_* and next.config.mjs rewrites() (BACKEND_URL)
+# at build time. Leave NEXT_PUBLIC_API_URL empty for a same-origin deployment:
+# the browser calls /api/* and Next.js rewrites it to BACKEND_URL.
 ARG NEXT_PUBLIC_API_URL=
+ARG BACKEND_URL=http://twilight:5000
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV BACKEND_URL=$BACKEND_URL
 
 # Enable pnpm
 RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 
 # Install dependencies
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 RUN pnpm install --frozen-lockfile
 
 # Copy source and build
@@ -60,12 +62,13 @@ USER nextjs
 
 ENV NODE_ENV=production
 ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
 
 EXPOSE 3000
 
 CMD ["node", "server.js"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD node -e "fetch('http://localhost:3000').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+    CMD node -e "fetch('http://127.0.0.1:3000').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 STOPSIGNAL SIGTERM

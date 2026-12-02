@@ -13,7 +13,7 @@
 # ============================================================================
 
 # ---- Stage 1: Build Go binary ----
-FROM golang:1.26-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
 
 WORKDIR /src
 
@@ -23,8 +23,10 @@ RUN go mod download
 
 # Build the binary
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -ldflags="-s -w" -o bin/twilight ./cmd/twilight
+ARG TARGETOS=linux
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH:-$(go env GOARCH)} \
+    go build -trimpath -ldflags="-s -w" -o bin/twilight ./cmd/twilight
 
 # ---- Stage 2: Minimal runtime ----
 FROM debian:bookworm-slim
