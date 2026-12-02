@@ -325,6 +325,19 @@ ALTER TABLE twilight_state ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFA
 		_ = db.Close()
 		return nil, status, describePostgresConnectionError(target, err)
 	}
+	for _, legacy := range []struct {
+		table       string
+		legacyCol   string
+		expectedCol string
+	}{
+		{table: "twilight_runtime_logs", legacyCol: "fields", expectedCol: "time"},
+		{table: "twilight_sessions", legacyCol: "data", expectedCol: "uid"},
+	} {
+		if err := dropLegacyInitDBTable(ctx, db, legacy.table, legacy.legacyCol, legacy.expectedCol); err != nil {
+			_ = db.Close()
+			return nil, status, describePostgresConnectionError(target, err)
+		}
+	}
 	if _, err := db.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS twilight_runtime_logs (
 	id bigserial PRIMARY KEY,
@@ -630,4 +643,33 @@ func configurePostgresDB(db *sql.DB, maxOpen, maxIdle int) {
 	// 空闲连接 5 分钟后回收：低峰期不必长期占着 maxIdle 条连接，也避免
 	// 中间件/PG 端提前掐断留下的半死连接被复用（配合 30 分钟硬上限）。
 	db.SetConnMaxIdleTime(5 * time.Minute)
+}
+
+// dropLegacyInitDBTable 清理早期 Docker init-db.sql 遗留的不兼容表结构
+// （如含 fields 列却缺 time 列的 twilight_runtime_logs，或含 data 列却缺 uid 列的
+// twilight_sessions），以便随后由 Go 后端重建正确 schema。正常表不会命中。
+func dropLegacyInitDBTable(ctx context.Context, db *sql.DB, tableName, legacyCol, expectedCol string) error {
+	var hasLegacy, hasExpected bool
+	err := db.QueryRowContext(ctx, `
+SELECT
+	COALESCE(BOOL_OR(column_name = $2), false),
+	COALESCE(BOOL_OR(column_name = $3), false)
+FROM information_schema.columns
+WHERE table_schema = current_schema() AND table_name = $1`,
+		tableName, legacyCol, expectedCol,
+	).Scan(&hasLegacy, &hasExpected)
+	if err != nil {
+		return err
+	}
+	if hasLegacy && !hasExpected {
+		zap.L().Warn("dropping legacy docker init-db table with incompatible schema for automatic recreation",
+			zap.String("table", tableName),
+			zap.String("legacy_column", legacyCol),
+			zap.String("missing_column", expectedCol),
+		)
+		if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS `+quotePostgresIdentifier(tableName)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

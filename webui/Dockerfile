@@ -7,10 +7,10 @@
 # Run:
 #   docker run -e NEXT_PUBLIC_API_URL=https://api.example.com twilight-webui
 #
-# The backend API base URL MUST be set via NEXT_PUBLIC_API_URL at build time
-# (Next.js bakes it into the JS bundle). If you need runtime-dynamic API URLs,
-# set NEXT_PUBLIC_API_URL to empty and configure the Next.js rewrite proxy
-# via BACKEND_URL environment variable at runtime.
+# Both NEXT_PUBLIC_API_URL and BACKEND_URL are evaluated at BUILD time
+# (`next build` bakes NEXT_PUBLIC_* into client JS and `rewrites()` into
+# `.next/routes-manifest.json`). To change the same-origin proxy upstream
+# (BACKEND_URL) for a Docker image, rebuild with `--build-arg BACKEND_URL=...`.
 # ============================================================================
 
 # ---- Stage 1: Build ----

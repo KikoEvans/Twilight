@@ -124,7 +124,8 @@ services:
       NODE_ENV: production
       HOSTNAME: 0.0.0.0
       PORT: 3000
-      BACKEND_URL: ${BACKEND_URL:-http://twilight:5000}
+      # Note: prebuilt GHCR images bake BACKEND_URL=http://twilight:5000 at build time.
+      # For a custom backend origin, rebuild webui locally or proxy /api/ via Nginx/Caddy.
     env_file:
       - path: webui/.env
         required: false

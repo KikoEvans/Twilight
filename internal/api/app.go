@@ -369,6 +369,7 @@ func New(cfg config.Config, st *store.Store) (*App, error) {
 	validateTrustedProxyStartup(cfg.TrustProxyHeaders, cfg.TrustedProxyCIDRs)
 	applyRuntimeMemoryLimit(cfg.RuntimeMemoryLimitMB)
 	ConfigureRuntimeLoggingStore(st, cfg.ZapLevel(), cfg.RuntimeLogLimit)
+	warnCookieSecureOverPlainHTTP(cfg.CookieSecure)
 	app.repairTelegramBindResidue("startup")
 	app.repairRegistrationResidue("startup")
 	return app, nil
@@ -590,6 +591,9 @@ func (a *App) reloadConfigLocked() (map[string]any, error) {
 	}
 	ConfigureRuntimeLoggingStore(nextState.store, next.ZapLevel(), next.RuntimeLogLimit)
 	reinitialized = append(reinitialized, "runtime_logger")
+	if previous.CookieSecure != next.CookieSecure {
+		warnCookieSecureOverPlainHTTP(next.CookieSecure)
+	}
 	a.repairTelegramBindResidue("config_reload")
 	a.repairRegistrationResidue("config_reload")
 
@@ -1290,6 +1294,16 @@ func isPrefetchRequest(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+func warnCookieSecureOverPlainHTTP(cookieSecure bool) {
+	if !cookieSecure {
+		return
+	}
+	zap.L().Warn(
+		"session_cookie_secure is true: browsers discard Secure session cookies over plain HTTP (e.g. http://<ip>:3000), causing immediate logout after login; keep true behind HTTPS reverse proxy, or set session_cookie_secure = false for plain-HTTP access",
+		zap.Bool("session_cookie_secure", cookieSecure),
+	)
 }
 
 // validateCORSOriginsStartup 在启动 / reload 时对 CORS 配置做静态体检：

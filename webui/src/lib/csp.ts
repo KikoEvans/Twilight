@@ -11,10 +11,39 @@
 
 export interface CspOptions {
   isDev: boolean;
+  isHttps?: boolean;
   requestOrigin: string;
   apiUrl?: string;
   extraConnect?: string;
   extraImg?: string;
+}
+
+export interface HeaderGetter {
+  get(name: string): string | null;
+}
+
+export function isHttpsRequestHeaders(headers: HeaderGetter, fallbackProtocol?: string): boolean {
+  const forwardedProto = headers.get("x-forwarded-proto");
+  if (forwardedProto) {
+    const first = forwardedProto.split(",")[0]?.trim().toLowerCase();
+    if (first === "https") return true;
+    if (first === "http") return false;
+  }
+  return fallbackProtocol === "https:";
+}
+
+export function resolveCspRequestOrigin(
+  headers: HeaderGetter,
+  fallbackOrigin: string,
+  isHttps: boolean,
+): string {
+  const rawHost = headers.get("x-forwarded-host") || headers.get("host");
+  const host = rawHost?.split(",")[0]?.trim();
+  if (host && !/[\s@]/.test(host)) {
+    const origin = safeOrigin(`${isHttps ? "https" : "http"}://${host}`);
+    if (origin) return origin;
+  }
+  return fallbackOrigin;
 }
 
 export const DEFAULT_IMG_SOURCES = [
@@ -76,7 +105,7 @@ export function buildContentSecurityPolicy(options: CspOptions): string {
   for (const source of DEFAULT_IMG_SOURCES) imgParts.add(source);
   addExtraOrigins(imgParts, options.extraImg);
 
-  return [
+  const directives = [
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com${scriptExtras}`,
     "style-src 'self' 'unsafe-inline'",
@@ -90,6 +119,14 @@ export function buildContentSecurityPolicy(options: CspOptions): string {
     "form-action 'self'",
     "worker-src 'self' blob:",
     "manifest-src 'self'",
-    "upgrade-insecure-requests",
-  ].join("; ");
+  ];
+
+  // 仅 HTTPS 文档下发 upgrade-insecure-requests；纯 HTTP 部署（如 http://<ip>:3000）
+  // 下发该指令会导致浏览器将 _next/static 等同源资源强升为 https:// 并因无 TLS 监听而白屏。
+  const includeUpgradeInsecureRequests = options.isHttps ?? options.requestOrigin.startsWith("https://");
+  if (includeUpgradeInsecureRequests) {
+    directives.push("upgrade-insecure-requests");
+  }
+
+  return directives.join("; ");
 }

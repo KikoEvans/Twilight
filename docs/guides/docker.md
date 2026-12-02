@@ -348,8 +348,8 @@ docker compose exec postgres pg_isready -U twilight
 ### 前端无法连接后端
 
 ```bash
-# 检查 backend URL 配置
-docker compose exec webui env | grep BACKEND_URL
+# 检查构建进 Next.js rewrite 清单的实际 BACKEND_URL 上游（BACKEND_URL 在构建期固化）
+docker compose exec webui node -e "const m=require('./.next/routes-manifest.json'); console.log(m.rewrites)"
 
 # 从前端容器测试后端可达性
 docker compose exec webui node -e "fetch('http://twilight:5000/api/v1/system/health').then(async r => console.log(r.status, await r.text()))"

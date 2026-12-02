@@ -172,7 +172,7 @@ go run ./cmd/twilight api --host 127.0.0.1 --port 5000 --debug
 | `NEXT_PUBLIC_CSP_CONNECT` | 构建期 | 空 | 追加到 CSP `connect-src` 的额外 origin 白名单，每项都会过 origin 校验 |
 | `NEXT_PUBLIC_CSP_IMG` | 构建期 | 空 | 追加到 CSP `img-src` 的额外 origin 白名单（空格分隔，每项过 origin 校验）。`img-src` 默认只放行本站、API 源、`image.tmdb.org` 与 Bangumi 图床；自建 TMDB 图片代理（`tmdb_image_url`）、构建期 `NEXT_PUBLIC_AUTH_BACKGROUND_URL` 指向的外部图片地址必须写在这里，否则图片会被浏览器拦截。`NEXT_PUBLIC_AUTH_ICON_URL` / `NEXT_PUBLIC_SITE_ICON` / `NEXT_PUBLIC_LANDING_ICON` 的源会自动放行 |
 | `NEXT_PUBLIC_USE_V1_COMPAT` | 构建期 | `false` | 设为 `true` 时前端回退调用 `/api/v1/*`，仅用于紧急回滚 |
-| `BACKEND_URL` | 运行期 | `http://127.0.0.1:5000` | rewrite 的上游地址，仅在 `NEXT_PUBLIC_API_URL` 为空时参与 |
+| `BACKEND_URL` | 开发期 / 构建期 | `http://127.0.0.1:5000` | rewrite 的上游地址，仅在 `NEXT_PUBLIC_API_URL` 为空时参与；`pnpm dev` 下运行期动态读取，`pnpm build`（含 Docker 镜像）下于构建期固化进 `.next/routes-manifest.json` |
 | `HOSTNAME` / `PORT` | 运行期 | `127.0.0.1` / `3001` | standalone 服务监听地址与端口 |
 | `SESSION_COOKIE_NAME` | 后端 | `twilight_session` | 后端会话 Cookie 名称，只有改名时才需要同步 |
 

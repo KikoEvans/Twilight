@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { buildContentSecurityPolicy } from "@/lib/csp";
+import {
+  buildContentSecurityPolicy,
+  isHttpsRequestHeaders,
+  resolveCspRequestOrigin,
+} from "@/lib/csp";
 
 /**
  * Proxy：只注入 CSP，不再根据 session cookie 做服务端跳转。
@@ -32,9 +36,12 @@ import { buildContentSecurityPolicy } from "@/lib/csp";
  */
 
 export function proxy(request: NextRequest) {
+  const isHttps = isHttpsRequestHeaders(request.headers, request.nextUrl.protocol);
+  const requestOrigin = resolveCspRequestOrigin(request.headers, request.nextUrl.origin, isHttps);
   const csp = buildContentSecurityPolicy({
     isDev: process.env.NODE_ENV !== "production",
-    requestOrigin: request.nextUrl.origin,
+    isHttps,
+    requestOrigin,
     apiUrl: process.env.NEXT_PUBLIC_API_URL,
     extraConnect: process.env.NEXT_PUBLIC_CSP_CONNECT,
     // 构建期配置的外部图标地址自动放行；后端配置的外部 server_icon / 登录背景需写进 NEXT_PUBLIC_CSP_IMG。
