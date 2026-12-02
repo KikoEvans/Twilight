@@ -7,10 +7,10 @@
 # ============================================================================
 #
 # Quick start:
-#   1. Copy config.docker.toml → config.toml and edit secrets
-#   2. Copy deploy/docker/.env.example → .env and change secrets
-#   3. Optional: copy webui/.env.example → webui/.env for frontend overrides
-#   4. docker compose up -d
+#   1. Copy deploy/docker/.env.example → .env and set POSTGRES_PASSWORD
+#   2. docker compose up -d --build
+#   (First boot automatically generates ./data/config.toml; Emby and other
+#    settings can be configured in the WebUI setup wizard or admin panel.)
 #
 # Services:
 #   postgres  — PostgreSQL 17 (state store + sessions)
@@ -18,9 +18,9 @@
 #   twilight  — Go backend (API + scheduler + bot, "all" mode)
 #   webui     — Next.js product frontend
 #
-# Volumes:
+# Persistence:
 #   postgres_data / redis_data — persisted databases
-#   twilight_uploads / twilight_backups — user content + backups
+#   ./data                     — host-mapped config.toml, uploads & backups
 #
 # To run with split mode (API + scheduler + bot as separate containers),
 # see docker-compose.split.yml or override the twilight command.
@@ -136,9 +136,7 @@ services:
       - path: .env
         required: false
     volumes:
-      - ./config.toml:/app/config.toml:ro
-      - twilight_uploads:/app/uploads
-      - twilight_backups:/app/db/backups
+      - ./data:/app/data
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5000/api/v1/system/health >/dev/null || exit 1"]
       interval: 30s
@@ -201,7 +199,3 @@ volumes:
     name: twilight-postgres-data
   redis_data:
     name: twilight-redis-data
-  twilight_uploads:
-    name: twilight-uploads
-  twilight_backups:
-    name: twilight-backups

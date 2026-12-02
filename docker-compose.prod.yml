@@ -45,14 +45,10 @@ services:
         reservations:
           cpus: "0.5"
           memory: 256M
-    # Note: config.ReadLocked() creates /app/config.toml.write.lock beside config.toml,
-    # so enabling read_only: true on /app would fail at startup with EROFS.
-    # read_only: true
-    # volumes with writable paths for uploads and backups
+    # Note: config.ReadLocked() creates /app/data/config.toml.write.lock beside config.toml,
+    # so /app/data must remain writable.
     volumes:
-      - ./config.toml:/app/config.toml:ro
-      - twilight_uploads:/app/uploads:rw
-      - twilight_backups:/app/db/backups:rw
+      - ./data:/app/data:rw
 
   # ---- Scheduler (separate process for PostgreSQL multi-process mode) ----
   # Uncomment to run scheduler as a separate container (PostgreSQL only).
@@ -80,9 +76,7 @@ services:
   #     - path: .env
   #       required: false
   #   volumes:
-  #     - ./config.toml:/app/config.toml:ro
-  #     - twilight_uploads:/app/uploads
-  #     - twilight_backups:/app/db/backups
+  #     - ./data:/app/data
   #   command: ["scheduler", "--config", "config.toml"]
   #   networks:
   #     - twilight-net
@@ -118,9 +112,7 @@ services:
   #     - path: .env
   #       required: false
   #   volumes:
-  #     - ./config.toml:/app/config.toml:ro
-  #     - twilight_uploads:/app/uploads
-  #     - twilight_backups:/app/db/backups
+  #     - ./data:/app/data
   #   command: ["bot", "--config", "config.toml"]
   #   networks:
   #     - twilight-net

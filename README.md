@@ -53,9 +53,7 @@ sudo bash deploy/setup-systemd.sh --no-build
 ```bash
 git clone https://github.com/KikoEvans/Twilight.git
 cd Twilight
-cp deploy/docker/config.docker.toml config.toml
 cp deploy/docker/.env.example .env
-# 编辑 config.toml（填写 Emby 等信息；内网纯 HTTP 访问需把 session_cookie_secure 改为 false）
 # 编辑 .env（必须设置 POSTGRES_PASSWORD）
 docker compose -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.ghcr.yml up -d
@@ -66,9 +64,8 @@ docker compose -f docker-compose.ghcr.yml up -d
 ```bash
 git clone https://github.com/KikoEvans/Twilight.git
 cd Twilight
-cp deploy/docker/config.docker.toml config.toml
 cp deploy/docker/.env.example .env
-# 编辑 config.toml 与 .env（必须设置 POSTGRES_PASSWORD）
+# 编辑 .env（必须设置 POSTGRES_PASSWORD）
 docker compose up -d --build
 ```
 
@@ -82,7 +79,11 @@ docker build -t twilight-backend:latest .
 docker build -t twilight-webui:latest -f webui/Dockerfile webui/
 ```
 
-启动后访问 `http://localhost:3000`（可在 `.env` 中通过 `WEBUI_PORT` 修改端口）。
+启动后访问 `http://localhost:3000`（可在 `.env` 中通过 `WEBUI_PORT` 修改端口）：
+
+- 首次启动会自动在宿主机 `./data/` 目录生成最小配置文件 `./data/config.toml`（默认跳过 Emby，开启一次性 `/setup` 初始化向导）。
+- 所有配置文件、上传文件与数据库/配置备份均映射到宿主机 `./data/`（含 `config.toml`、`uploads/`、`db/backups/`），在 WebUI 后台修改并保存的所有配置都会直接持久化到宿主机，方便整目录备份。
+- 若仅在内网通过纯 HTTP IP 访问，请将 `./data/config.toml` 中 `session_cookie_secure` 改为 `false` 后重启后端。
 
 ## 开发
 

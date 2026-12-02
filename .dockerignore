@@ -16,6 +16,7 @@ twilight.exe
 tmp/
 
 # Data (should be volumes, not baked into image)
+data/
 db/
 uploads/
 config_backups/

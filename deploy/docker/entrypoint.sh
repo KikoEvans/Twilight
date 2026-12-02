@@ -1,50 +1,27 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # ============================================================================
 # Twilight Docker Entrypoint
 # ============================================================================
-# Initializes the container at startup:
-#   - Waits for PostgreSQL to be ready
-#   - Ensures required directories exist
-#   - Generates a bot_internal_secret if not configured
-#   - Launches the Twilight binary
+# - Ensures /app/data subdirectories exist
+# - Seeds minimal /app/data/config.toml on first boot if missing
+# - Fixes host-bind mount permissions and drops privileges to user "twilight"
 # ============================================================================
 
-set -euo pipefail
+set -eu
 
-log() { echo "[entrypoint] $(date -u '+%Y-%m-%dT%H:%M:%SZ') $*" >&2; }
+mkdir -p /app/data/uploads /app/data/db/backups
 
-# ---- Wait for PostgreSQL ----
-pg_host="${TWILIGHT_POSTGRES_HOST:-postgres}"
-pg_port="${TWILIGHT_POSTGRES_PORT:-5432}"
-pg_user="${TWILIGHT_POSTGRES_USER:-twilight}"
-pg_db="${TWILIGHT_POSTGRES_DATABASE:-twilight}"
-
-if command -v pg_isready &>/dev/null; then
-    log "Waiting for PostgreSQL at ${pg_host}:${pg_port} ..."
-    until pg_isready -h "$pg_host" -p "$pg_port" -U "$pg_user" -d "$pg_db" -t 3 >/dev/null 2>&1; do
-        sleep 2
-    done
-    log "PostgreSQL is ready"
-else
-    log "pg_isready not available; sleeping 10s to let PostgreSQL start ..."
-    sleep 10
+if [ ! -f /app/data/config.toml ] && [ -f /etc/twilight/config.docker.toml ]; then
+    cp /etc/twilight/config.docker.toml /app/data/config.toml
+    echo "[entrypoint] initialized /app/data/config.toml from minimal template" >&2
 fi
 
-# ---- Ensure directories ----
-for dir in uploads db/backups; do
-    if [ ! -d "$dir" ]; then
-        mkdir -p "$dir"
-        log "Created directory: $dir"
+if [ "$(id -u)" = "0" ]; then
+    chown twilight:twilight /app/data /app/data/db /app/data/db/backups /app/data/uploads
+    if [ -f /app/data/config.toml ]; then
+        chown twilight:twilight /app/data/config.toml
     fi
-done
-
-# ---- Generate bot_internal_secret if empty ----
-if [ -z "${TWILIGHT_BOT_INTERNAL_SECRET:-}" ]; then
-    new_secret=$(openssl rand -base64 48 2>/dev/null || head -c 48 /dev/urandom | base64)
-    export TWILIGHT_BOT_INTERNAL_SECRET="$new_secret"
-    log "Generated bot_internal_secret (will not persist across restarts; set BOT_INTERNAL_SECRET env var for persistence)"
+    exec gosu twilight /usr/local/bin/twilight "$@"
 fi
 
-# ---- Launch Twilight ----
-log "Starting Twilight: $*"
-exec ./twilight "$@"
+exec /usr/local/bin/twilight "$@"

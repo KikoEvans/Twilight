@@ -9,10 +9,11 @@
 # instead of compiling locally.
 #
 # Quick start:
-#   1. cp deploy/docker/config.docker.toml config.toml   # and edit secrets
-#   2. cp deploy/docker/.env.example .env                # set POSTGRES_PASSWORD
-#   3. docker compose -f docker-compose.ghcr.yml pull
-#   4. docker compose -f docker-compose.ghcr.yml up -d
+#   1. cp deploy/docker/.env.example .env                # set POSTGRES_PASSWORD
+#   2. docker compose -f docker-compose.ghcr.yml pull
+#   3. docker compose -f docker-compose.ghcr.yml up -d
+#   (First boot automatically generates ./data/config.toml; Emby and other
+#    settings can be configured in the WebUI setup wizard or admin panel.)
 # ============================================================================
 
 name: twilight
@@ -100,9 +101,7 @@ services:
       - path: .env
         required: false
     volumes:
-      - ./config.toml:/app/config.toml:ro
-      - twilight_uploads:/app/uploads
-      - twilight_backups:/app/db/backups
+      - ./data:/app/data
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5000/api/v1/system/health >/dev/null || exit 1"]
       interval: 30s
@@ -150,7 +149,3 @@ volumes:
     name: twilight-postgres-data
   redis_data:
     name: twilight-redis-data
-  twilight_uploads:
-    name: twilight-uploads
-  twilight_backups:
-    name: twilight-backups

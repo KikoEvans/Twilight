@@ -47,20 +47,22 @@ git clone https://github.com/KikoEvans/Twilight.git
 cd Twilight
 ```
 
-### 2. 创建配置文件
+### 2. 准备宿主机数据目录与最小配置（可选）
+
+Docker 版采用精简的 [deploy/docker/config.docker.toml](../../deploy/docker/config.docker.toml) 作为最小启动模板：只保留 PostgreSQL/Redis 连接与基础 API 配置，**无需预先填写 Emby、Telegram 或邮件配置**。
+
+默认映射 `./data:/app/data`：首次启动若 `./data/config.toml` 不存在，容器入口脚本会自动从最小模板初始化 `./data/config.toml`；后续在 WebUI 初始化向导（`/setup`）或后台配置页面保存的所有修改与自动备份都会直接写入宿主机 `./data/`。
+
+如需提前自定义配置，可手动复制：
 
 ```bash
-# 后端配置
-cp deploy/docker/config.docker.toml config.toml
-# 编辑 config.toml，至少填写 Emby URL 和 Token
-vim config.toml
-
-# 前端环境变量（可选，见下方 deploy/docker/.env.example）
+mkdir -p data
+cp deploy/docker/config.docker.toml data/config.toml
 ```
 
-### 3. 设置环境变量（可选）
+### 3. 设置环境变量
 
-创建 `.env` 文件在项目根目录，覆盖敏感配置：
+创建 `.env` 文件在项目根目录，设置数据库密码与密钥：
 
 ```bash
 cp deploy/docker/.env.example .env
@@ -106,13 +108,13 @@ docker compose logs -f
 docker compose ps
 ```
 
-> **提示**：务必在执行 `docker compose up` **之前** 创建 `config.toml` 文件，否则 Docker 会将其自动挂载成一个空目录并导致启动失败。如果仅在内网通过纯 HTTP（如 `http://192.168.1.10:3000`）访问，请先将 `config.toml` 中的 `session_cookie_secure` 改为 `false`（走 HTTPS 反向代理时再改回 `true`）。
+> **提示**：首次启动后所有配置都可在 WebUI 初始化向导（`/setup`）及管理员后台完善，并持久化在宿主机 `./data/config.toml`。如果仅在内网通过纯 HTTP（如 `http://192.168.1.10:3000`）访问，请将 `./data/config.toml` 中的 `session_cookie_secure` 改为 `false`（走 HTTPS 反向代理时再改回 `true`）。
 
 ### 5. 初次访问
 
 - **前端界面**: http://localhost:3000
 - **后端 API**: 默认不暴露到宿主机；容器内健康检查使用 `GET /api/v1/system/health`
-- **首次注册**: `ADMIN_USERNAMES` 默认留空，请先在 `.env` 中填入管理员用户名，再**第一个**注册该用户名的账号才会成为管理员；系统已有用户后，名单内的用户名不能再被注册或改名占用（防抢注顶替）
+- **首次初始化**: 最小配置默认开启 `setup_mode = true`，首次访问前端会进入一次性初始化向导（可在此创建管理员账号，并按需跳过或填写 Emby），完成后会自动写入 `./data/config.toml` 并关闭向导；若已在 `.env` 中配置 `ADMIN_USERNAMES`，则需**第一个**注册该用户名来成为管理员。
 
 ## 架构说明
 
@@ -156,12 +158,9 @@ docker compose ps
 - 运行模式: `all`（API + 调度器 + Bot 合一）
 - 端口: `5000` (内部)
 - 健康检查: `GET /api/v1/system/health`
-- 配置文件: `./config.toml` (只读挂载)
-- 以非 root 用户运行，并启用 `no-new-privileges`
+- 数据目录映射: `./data:/app/data`（内部包含 `config.toml`、`uploads/` 与 `db/backups/`）
+- 容器入口自动在需要时从最小模板生成 `/app/data/config.toml`，并修正权限后通过 `gosu` 降权到非 root 用户 `twilight`（UID 1001）运行，同时启用 `no-new-privileges`
 - Docker 日志默认按 `10m * 3` 轮转，避免宿主机日志无限增长
-- 数据卷:
-  - `twilight-uploads`: 用户上传（头像/背景）
-  - `twilight-backups`: 数据库备份
 
 ### Next.js 前端 (`webui`)
 
@@ -188,11 +187,14 @@ docker compose ps
 | `API.host` | `0.0.0.0` | 监听所有接口 |
 | `SystemUpdate.auto_update_enabled` | `false` | Docker 通过镜像更新 |
 
-### 只读配置与后台配置管理
+### 宿主机目录与后台配置管理
 
-默认 compose 将 `./config.toml` 以只读方式挂载，适合把 Docker 部署视为不可变配置：修改配置后编辑宿主机文件并重启容器。
+Compose 默认将宿主机 `./data` 目录整体映射到容器 `/app/data`：
+- `./data/config.toml`：配置文件，WebUI 后台修改并保存时使用原子替换写回宿主机，不会遇到单文件挂载的 `EBUSY` 错误。
+- `./data/uploads`：用户上传的头像、背景与工单附件。
+- `./data/db/backups`：数据库备份以及 `db/backups/config` 下的历史配置自动备份。
 
-如果需要在后台配置管理页面直接保存 `config.toml`，可把挂载改为 `./config.toml:/app/config.toml:rw`，并确保宿主机文件允许容器内 UID `1001` 写入。生产环境更推荐保留只读挂载，敏感覆写放入 `config.local.toml` 或 `TWILIGHT_*` 环境变量。
+如需备份业务配置与文件，直接备份宿主机 `./data` 目录即可（PostgreSQL 数据另外参见下方数据库备份说明）。
 
 ### 环境变量参考
 
@@ -211,23 +213,25 @@ docker compose ps
 
 ## 数据持久化
 
-### Docker 命名卷
+### Docker 命名卷与宿主机映射
 
-| 卷名 | 挂载点 | 内容 |
-|------|--------|------|
-| `twilight-postgres-data` | `/var/lib/postgresql/data` | PostgreSQL 数据 |
-| `twilight-redis-data` | `/data` | Redis AOF 持久化 |
-| `twilight-uploads` | `/app/uploads` | 用户上传文件 |
-| `twilight-backups` | `/app/db/backups` | 数据库备份 |
+| 存储位置 | 挂载点 | 内容 |
+|---------|--------|------|
+| `twilight-postgres-data`（命名卷） | `/var/lib/postgresql/data` | PostgreSQL 数据 |
+| `twilight-redis-data`（命名卷） | `/data` | Redis AOF 持久化 |
+| `./data`（宿主机目录） | `/app/data` | `config.toml`、`uploads/` 与 `db/backups/` |
 
 ### 备份策略
 
 ```bash
-# 创建数据库备份（容器内）
-docker compose exec twilight ./twilight version  # 确认运行正常
+# 确认后端运行正常
+docker compose exec twilight twilight version
 
 # PostgreSQL 逻辑备份
 docker compose exec postgres pg_dump -U twilight twilight > backup_$(date +%Y%m%d).sql
+
+# 宿主机应用数据（配置、备份与上传）打包备份
+tar -czf twilight_data_$(date +%Y%m%d).tar.gz data/
 
 # 恢复
 docker compose exec -T postgres psql -U twilight twilight < backup_20260101.sql
