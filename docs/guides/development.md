@@ -64,7 +64,7 @@ go test -p 1 ./internal/store ./internal/api -run 'Test(Telegram|BindHub|Registe
 go test -p 1 -race ./internal/store ./internal/api -count=1
 ```
 
-CI 的 `postgres-integration` 作业提供独立 PostgreSQL 服务，并执行串行数据库测试及 race 检查。配置默认值测试会自行隔离数据库环境覆盖，避免把集成测试 DSN 误当成默认配置。`frontend` 作业执行类型检查、Node 测试、lint、生产构建，并启动生产服务器后用 Firefox 验证响应式布局。
+数据库集成回归由维护者在本地提供独立 PostgreSQL 服务，并执行串行数据库测试及 race 检查。配置默认值测试会自行隔离数据库环境覆盖，避免把集成测试 DSN 误当成默认配置。前端验证同样在本地执行类型检查、Node 测试、lint、生产构建，并启动生产服务器后用 Firefox 验证响应式布局。
 
 ### 启动约定
 
@@ -383,7 +383,7 @@ cd webui && BACKEND_URL=http://127.0.0.1:5000 pnpm dev
 - 破坏性管理操作必须保留明确的确认步骤或 dry-run 预检。
 - 上传与资产读取必须使用 `http.MaxBytesReader`、MIME 白名单、目录约束和统一响应 envelope。
 - 数据库备份、恢复、迁移、Git 更新和 systemd 操作都不得拼接 shell 字符串。
-- **新增路由必须同步文档**：`scripts/check_docs_drift.go` 会扫描 `internal/api/routes.go`（v1）与 `internal/api/routes_v2.go`（v2），任一条端点没在 `docs/*.md` 出现过就会让 CI 失败。v1 与 v2 路径是不同字符串，只写 v1 不算 v2 已文档化。极个别内部端点可在 `a.add` 行尾加 `// docs:skip` 豁免；历史欠账才写进 `scripts/docs_drift_baseline.txt`（该 baseline 只允许变小，条目被文档化后 lint 会要求删除）。
+- **新增路由必须同步文档**：`scripts/check_docs_drift.go` 会扫描 `internal/api/routes.go`（v1）与 `internal/api/routes_v2.go`（v2），任一条端点没在 `docs/*.md` 出现过，本地运行 `go run ./scripts/check_docs_drift.go` 就会失败。v1 与 v2 路径是不同字符串，只写 v1 不算 v2 已文档化。极个别内部端点可在 `a.add` 行尾加 `// docs:skip` 豁免；历史欠账才写进 `scripts/docs_drift_baseline.txt`（该 baseline 只允许变小，条目被文档化后 lint 会要求删除）。
 - **新增前端调用点要对账**：`scripts/check-frontend-v2-coverage.py` 把 `webui/src/lib/api.ts` 的调用点与 `routes_v2.go` 逐条比对，未注册的 V2 路径会被报出来。
 
 ### Git 更新与 systemd 约定
@@ -414,10 +414,10 @@ pnpm test:responsive-firefox
 
 ### 主分支与发布流程
 
-- `main` 是唯一长期分支。功能分支和 Dependabot 分支只用于短期审查与合并；合并后删除远端分支，已完成的历史由 `main` 保留。
+- `main` 是唯一长期分支。功能分支只用于短期审查与合并；合并后删除远端分支，已完成的历史由 `main` 保留。
 - 提交前完成上面的「提交前检查清单」。
 - 维护者合并前确认：测试与静态检查通过、前端 lint/build 通过（如涉及）、无敏感信息泄漏、鉴权与路径安全无回归、`deploy` 与启动脚本仍指向 `bin/twilight`。
-- `Tests` 工作流只对 `main` 的 push 和 PR 运行。打 `v*` 标签会触发 `Release` 工作流，构建 Linux amd64/arm64 与 Windows amd64 后端二进制、Next.js standalone WebUI 包和 `SHA256SUMS`，再发布 GitHub Release。发布不执行生产主机部署；生产部署仍按 Linux + systemd 运维流程进行。
+- 仓库不再配置自动化构建流水线；测试、静态检查、前端 lint/build 与发布产物均由维护者在本地手动完成。发布不执行生产主机部署；生产部署仍按 Linux + systemd 运维流程进行。
 - 后台调度器页面的任务列表读取由手动刷新和运行中轮询共享同一套可取消请求；轮询只在 Firefox 页面可见且存在运行任务时启用，间隔为 3 秒。切换任务日志时会取消前一个任务的详情与历史请求，长日志在受限 `dvh` 滚动区域显示。
 - 配置管理页的 TOML、schema 读取和各业务页嵌入的 `AdminConfigSections` 编辑器都使用可取消请求；切换页签、重新加载或离开页面时，旧响应不能覆盖当前编辑状态。配置源、备份、更新输出和待保存变更预览都使用 Firefox 兼容的受限滚动区域并阻断滚动链。
 - 配置页的图片上传卡片与“搜索 + 刷新/展开/折叠/保存”工具栏在手机、平板和窄桌面比例下保持纵向分组，操作区使用明确的两列网格；到 `lg` 宽度后才与描述或搜索框共用一行，避免按钮挤压输入框和逐字换行。

@@ -12,14 +12,13 @@
 >
 > **推荐部署方式**: 参见 [开发指南](development.md) 中的 Linux + systemd 部署说明。
 
-Twilight 提供基于 Docker Compose 的部署编排，支持 PostgreSQL + Redis + Go 后端 + Next.js 前端；同时提供本地 `Dockerfile` 构建与 GitHub Actions（GHCR）在线编译两种方式。
+Twilight 提供基于 Docker Compose 的部署编排，支持 PostgreSQL + Redis + Go 后端 + Next.js 前端；镜像通过仓库内的 `Dockerfile` 本地构建。
 
 ## 目录
 
 - [前置要求](#前置要求)
 - [快速开始](#快速开始)
-  - [方式 A：使用 GitHub 在线编译的 GHCR 镜像](#方式-a使用-github-在线编译的-ghcr-镜像)
-  - [方式 B：使用 Dockerfile 本地构建打包](#方式-b使用-dockerfile-本地构建打包)
+  - [使用 Dockerfile 本地构建打包](#使用-dockerfile-本地构建打包)
 - [架构说明](#架构说明)
 - [服务详解](#服务详解)
 - [配置管理](#配置管理)
@@ -73,22 +72,7 @@ vim .env
 
 ### 4. 启动服务
 
-#### 方式 A：使用 GitHub 在线编译的 GHCR 镜像
-
-上游默认未发布现成 Docker 镜像，但仓库内已配置 `.github/workflows/docker.yml`。推送代码到 `main` 分支、发布 `v*` 标签或在 GitHub Actions 页面手动运行 `Docker` workflow 后，会自动在线构建 `linux/amd64`、`linux/arm64` 多架构镜像并推送至 GitHub Container Registry（GHCR）：
-
-- `ghcr.io/<owner>/twilight-backend:latest`（本仓库为 `ghcr.io/kikoevans/twilight-backend:latest`）
-- `ghcr.io/<owner>/twilight-webui:latest`（本仓库为 `ghcr.io/kikoevans/twilight-webui:latest`）
-
-> **注意**：首次推送后，若 GitHub Packages 为私有包，需在对应 Package 的 `Package settings` 中将可见性设为 `Public`，或先在服务器上执行 `docker login ghcr.io`。如用于其他 fork，可在 `.env` 中设置 `GHCR_OWNER=你的GitHub用户名（全小写）`。
-
-```bash
-# 拉取在线编译好的镜像并启动
-docker compose -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.ghcr.yml up -d
-```
-
-#### 方式 B：使用 Dockerfile 本地构建打包
+#### 使用 Dockerfile 本地构建打包
 
 ```bash
 # 构建镜像并启动
@@ -286,11 +270,7 @@ NEXT_PUBLIC_API_URL=
 ### 更新镜像
 
 ```bash
-# 若使用 GHCR 在线编译镜像：
-docker compose -f docker-compose.ghcr.yml pull
-docker compose -f docker-compose.ghcr.yml up -d
-
-# 若使用本地构建：
+# 拉取最新代码后本地重建镜像：
 git pull
 docker compose up -d --build
 

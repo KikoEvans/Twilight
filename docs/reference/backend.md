@@ -50,7 +50,7 @@ Scheduler 使用 PostgreSQL 持久队列，worker 按租约领取任务，支持
 
 Go 进程日志通过统一 zap logger 写入标准输出和 `twilight_runtime_logs`。管理端只提供有界的日志查询和实时增量读取，不接受任意路径或文件名来读日志。成功的快速 HTTP 请求不会逐条保存为运行日志。
 
-## 验证与 CI
+## 验证
 
 本地常用检查：
 
@@ -66,5 +66,3 @@ Store/API 数据库测试需要专用 PostgreSQL 测试库，通过 `TWILIGHT_TE
 ```bash
 go test -p 1 ./internal/store ./internal/api -count=1
 ```
-
-GitHub Actions 另运行 race、路由与文档漂移、前端 Firefox、构建和依赖安全检查。工作流状态以仓库 Actions 页为准。
