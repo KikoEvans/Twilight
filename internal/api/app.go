@@ -1475,6 +1475,9 @@ func (a *App) cookieDomain() string {
 }
 
 func (a *App) setSessionCookie(w http.ResponseWriter, token string, expires time.Time) {
+	// SameSite 走 resolveSameSite：SameSite=None 必须与 Secure 同时成立，否则
+	// 浏览器会拒收整条 cookie（SEC-008）。降级决策与 clearSessionCookie 共用
+	// 同一个纯函数，避免设置/清除两条路径给出不同策略。
 	cookie := &http.Cookie{
 		Name:     a.cfg().SessionCookie,
 		Value:    token,
@@ -1484,7 +1487,7 @@ func (a *App) setSessionCookie(w http.ResponseWriter, token string, expires time
 		MaxAge:   int(time.Until(expires).Seconds()),
 		HttpOnly: true,
 		Secure:   a.cfg().CookieSecure,
-		SameSite: sameSite(a.cfg().CookieSameSite),
+		SameSite: resolveSameSite(a.cfg().CookieSameSite, a.cfg().CookieSecure),
 	}
 	http.SetCookie(w, cookie)
 }
@@ -1495,7 +1498,10 @@ func (a *App) clearSessionCookie(w http.ResponseWriter) {
 	// 留下幽灵 cookie 的概率极高——这正是双子域部署里常见的"登出后再访
 	// 问还是登录态"现象。
 	cfg := a.cfg()
-	http.SetCookie(w, &http.Cookie{Name: cfg.SessionCookie, Path: "/", Domain: a.cookieDomain(), MaxAge: -1, Expires: time.Unix(0, 0), HttpOnly: true, Secure: cfg.CookieSecure, SameSite: sameSite(cfg.CookieSameSite)})
+	// 清除指令的 SameSite 必须与 setSessionCookie 完全同口径（同样走
+	// resolveSameSite），否则清除的那条 Set-Cookie 与登录时下发的不匹配，
+	// 浏览器可能保留登录 cookie。
+	http.SetCookie(w, &http.Cookie{Name: cfg.SessionCookie, Path: "/", Domain: a.cookieDomain(), MaxAge: -1, Expires: time.Unix(0, 0), HttpOnly: true, Secure: cfg.CookieSecure, SameSite: resolveSameSite(cfg.CookieSameSite, cfg.CookieSecure)})
 	// V1 兼容性：CSRF 保护已禁用
 	// 同时清除 CSRF token cookie
 	// http.SetCookie(w, &http.Cookie{Name: "twilight_csrf", Path: "/", Domain: cfg.CookieDomain, MaxAge: -1, Expires: time.Unix(0, 0), HttpOnly: false, Secure: cfg.CookieSecure, SameSite: http.SameSiteLaxMode})
