@@ -94,6 +94,40 @@ func (a *App) handleV2BatchRenewUsers(w http.ResponseWriter, r *http.Request, _ 
 	ok(w, "批量续期完成", result)
 }
 
+func (a *App) handleV2BatchAddDaysUsers(w http.ResponseWriter, r *http.Request, _ Params) {
+	payload, uids, okPayload := requireBatchPayload(w, r, confirmBatchAddDays, 200, "too many users in one batch")
+	if !okPayload {
+		return
+	}
+
+	days, daysOK := integerPayloadValue(payload, "days")
+	if !daysOK || days < 1 || days > maxAddDaysDays {
+		failWithCode(w, http.StatusBadRequest, ErrAddDaysInvalid, adminAddDaysDaysInvalidMessage)
+		return
+	}
+
+	req := batchOperationRequest{
+		UIDs:      uids,
+		SelectAll: boolValue(payload, "select_all", false),
+		Days:      days,
+	}
+
+	result, err := a.batchAddDaysUsers(r.Context(), req)
+	if err != nil {
+		zap.L().Warn("v2 batch add days failed", zap.String("error", redactSensitiveText(err.Error())))
+		failWithCode(w, http.StatusInternalServerError, ErrInternal, "批量添加天数失败")
+		return
+	}
+
+	a.audit(r, "batch_add_days", "admin", 0, map[string]any{
+		"days":    days,
+		"success": len(result.Success),
+		"failed":  len(result.Failed),
+	})
+
+	ok(w, "批量添加天数完成", result)
+}
+
 func (a *App) handleV2BatchDeleteUsers(w http.ResponseWriter, r *http.Request, _ Params) {
 	payload := decodeMap(r)
 	if stringValue(payload, "confirm") != confirmBatchDeleteUsers {

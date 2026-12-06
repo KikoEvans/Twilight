@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -267,6 +268,10 @@ func renewExpiryAndReactivate(u *store.User, newExpiredAt int64) {
 // validateSelfServiceRenewalTarget keeps renewal benefits attached to a real
 // local Emby binding. Registration, whitelist, and invite codes intentionally
 // do not use this guard because they grant a pending Emby entitlement.
+//
+// Since the admin renewal path follows the same product rule (admin renew and
+// "add days" are renewal semantics, not entitlement grants), this guard is
+// shared by self-service renewal and the admin single/batch renewal handlers.
 func validateSelfServiceRenewalTarget(u store.User) error {
 	if strings.TrimSpace(u.EmbyID) == "" || u.PendingEmby {
 		return store.ErrEmbyRequired
@@ -280,6 +285,30 @@ func rejectSelfServiceRenewalWithoutEmby(w http.ResponseWriter, u store.User) bo
 	}
 	failWithCode(w, http.StatusConflict, ErrRenewRequiresEmby, "请先绑定或开通 Emby 账号，再使用续期权益")
 	return true
+}
+
+// maxAddDaysDays 是"添加天数"的单次上限，与管理员续期/批量续期的 36500 天上限对齐。
+const maxAddDaysDays = 36500
+
+// errAddDaysInvalid / errUserExpiryPermanent 是 addDaysToUserExpiry 的哨兵错误，
+// handler 据此映射 ADD_DAYS_INVALID / USER_EXPIRY_PERMANENT。
+var (
+	errAddDaysInvalid      = errors.New("add days: days must be between 1 and 36500")
+	errUserExpiryPermanent = errors.New("add days: user expiry is permanent")
+)
+
+// addDaysToUserExpiry 计算"添加天数"后的到期时间，语义与管理员叠加式续期一致：
+// base = max(now, ExpiredAt)，在其上叠加 days 个自然日；永久账号显式拒绝，
+// 因为对永久哨兵做加法要么是静默 no-op、要么会意外把永久改成有限期。
+// 调用方必须已经校验过目标账号的 Emby 绑定（与续期同一约束）。
+func addDaysToUserExpiry(u store.User, days int, now time.Time) (int64, error) {
+	if days < 1 || days > maxAddDaysDays {
+		return 0, errAddDaysInvalid
+	}
+	if expiryIsPermanent(u.ExpiredAt) {
+		return 0, errUserExpiryPermanent
+	}
+	return addDaysToExpiry(u.ExpiredAt, days, now), nil
 }
 
 // requireEmbyConfigured 把"Emby URL 或 Token 未配置 → 写一致的 400 响应"的样板收敛

@@ -87,11 +87,6 @@ func (a *App) handleV2RuntimeLogStream(w http.ResponseWriter, r *http.Request, p
 	a.handleRuntimeLogStream(w, r, p)
 }
 
-func (a *App) handleV2SystemUpdate(w http.ResponseWriter, r *http.Request, p Params) {
-	w.Header().Set("Cache-Control", "no-store")
-	a.handleSystemUpdate(w, r, p)
-}
-
 func (a *App) handleV2InviteConfig(w http.ResponseWriter, r *http.Request, p Params) {
 	w.Header().Set("Cache-Control", "no-store, max-age=0")
 	a.handleInviteConfig(w, r, p)

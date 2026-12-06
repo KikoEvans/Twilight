@@ -75,6 +75,17 @@ func TestRegistrationAreaAuditDetails(t *testing.T) {
 	}
 
 	user, _ := app.store().FindUserByUsername("audit-user")
+	// 管理员续期现在与自助续期同口径：要求用户已有真实 Emby 绑定（非 pending-only）。
+	// 该用户刚用 type=1 注册码兑换出 PendingEmby 资格，这里模拟其已完成 Emby 开通，
+	// 以便继续验证 admin_renew_user 的 before/after 审计字段。
+	if _, err := app.store().UpdateUser(user.UID, func(u *store.User) error {
+		u.EmbyID = "emby-audit-user"
+		u.PendingEmby = false
+		u.PendingEmbyDays = nil
+		return nil
+	}); err != nil {
+		t.Fatalf("bind emby for audit user: %v", err)
+	}
 	// 管理员续期：before / after。
 	renew := doJSON(app, http.MethodPost, "/api/v1/admin/users/"+strconv.FormatInt(user.UID, 10)+"/renew", `{"days":10}`, adminCookies)
 	if renew.Code != http.StatusOK {

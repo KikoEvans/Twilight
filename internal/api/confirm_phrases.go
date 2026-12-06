@@ -5,6 +5,7 @@ const (
 	confirmBatchDisableUsers   = "BATCH_DISABLE_USERS"
 	confirmBatchDeleteUsers    = "BATCH_DELETE_USERS"
 	confirmBatchRenewUsers     = "BATCH_RENEW_USERS"
+	confirmBatchAddDays        = "BATCH_ADD_DAYS"
 	confirmBatchLockEmbyUnbind = "BATCH_LOCK_EMBY_UNBIND"
 	confirmBatchClearEmbyGrant = "BATCH_CLEAR_EMBY_GRANT"
 	confirmBatchEmbyEnable     = "BATCH_EMBY_ENABLE"

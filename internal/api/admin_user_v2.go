@@ -137,6 +137,10 @@ func (a *App) handleV2AdminRenewUser(w http.ResponseWriter, r *http.Request, p P
 	a.handleAdminRenewUser(w, r, p)
 }
 
+func (a *App) handleV2AdminAddDays(w http.ResponseWriter, r *http.Request, p Params) {
+	a.handleAdminAddDays(w, r, p)
+}
+
 func (a *App) handleV2AdminSetUserExpiry(w http.ResponseWriter, r *http.Request, p Params) {
 	a.handleAdminSetUserExpiry(w, r, p)
 }

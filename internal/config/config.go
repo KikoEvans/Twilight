@@ -299,40 +299,32 @@ type Config struct {
 	SchedulerCleanupAuditLogsTime     string
 	SchedulerCleanupTicketImagesTime  string
 	SchedulerTickIntervalSeconds      int
-	SystemUpdateEnabled               bool
-	SystemUpdateRepoURL               string
-	SystemUpdateBranch                string
-	SystemUpdateRestartServices       bool
-	SystemUpdateTriggerType           string
-	SystemUpdateIntervalHours         int
-	SystemUpdateTime                  string
-
-	MediaRequestEnabled          bool
-	MaxConcurrentRequestsPerUser int
-	MaxConcurrentRequestsGlobal  int
-	SigninEnabled                bool
-	SigninCurrencyName           string
-	SigninDailyMin               int
-	SigninDailyMax               int
-	SigninStreakBonusEnabled     bool
-	SigninStreakBonusDays        []int
-	SigninStreakBonusPoints      []int
-	SigninResetAfterMiss         bool
-	SigninRenewalEnabled         bool
-	SigninAutoRenewalEnabled     bool
-	SigninRenewalCost            int
-	SigninRenewalDays            int
-	InviteEnabled                bool
-	InviteMaxDepth               int
-	InviteLimit                  int
-	InviteRootUserLimit          int
-	InviteRequireEmby            bool
-	InviteDefaultDays            int
-	PermanentInviteMaxDays       int
-	UserLimit                    int
-	DeviceLimitEnabled           bool
-	MaxDevices                   int
-	MaxStreams                   int
+	MediaRequestEnabled               bool
+	MaxConcurrentRequestsPerUser      int
+	MaxConcurrentRequestsGlobal       int
+	SigninEnabled                     bool
+	SigninCurrencyName                string
+	SigninDailyMin                    int
+	SigninDailyMax                    int
+	SigninStreakBonusEnabled          bool
+	SigninStreakBonusDays             []int
+	SigninStreakBonusPoints           []int
+	SigninResetAfterMiss              bool
+	SigninRenewalEnabled              bool
+	SigninAutoRenewalEnabled          bool
+	SigninRenewalCost                 int
+	SigninRenewalDays                 int
+	InviteEnabled                     bool
+	InviteMaxDepth                    int
+	InviteLimit                       int
+	InviteRootUserLimit               int
+	InviteRequireEmby                 bool
+	InviteDefaultDays                 int
+	PermanentInviteMaxDays            int
+	UserLimit                         int
+	DeviceLimitEnabled                bool
+	MaxDevices                        int
+	MaxStreams                        int
 
 	ForgotPasswordEnabled      bool
 	ForgotPasswordEmbyEnabled  bool
@@ -593,13 +585,6 @@ func loadConfig(path string, overrides bool) (Config, error) {
 	cfg.SchedulerCleanupAuditLogsTime = reader.stringValue(cfg.SchedulerCleanupAuditLogsTime, "Scheduler.cleanup_audit_logs_time", "cleanup_audit_logs_time")
 	cfg.SchedulerCleanupTicketImagesTime = reader.stringValue(cfg.SchedulerCleanupTicketImagesTime, "Scheduler.cleanup_ticket_images_time", "cleanup_ticket_images_time")
 	cfg.SchedulerTickIntervalSeconds = reader.intValue(cfg.SchedulerTickIntervalSeconds, "Scheduler.tick_interval_seconds", "scheduler_tick_interval_seconds")
-	cfg.SystemUpdateEnabled = reader.boolValue(cfg.SystemUpdateEnabled, "SystemUpdate.auto_update_enabled", "auto_update_enabled")
-	cfg.SystemUpdateRepoURL = reader.stringValue(cfg.SystemUpdateRepoURL, "SystemUpdate.repo_url", "repo_url")
-	cfg.SystemUpdateBranch = reader.stringValue(cfg.SystemUpdateBranch, "SystemUpdate.branch", "branch")
-	cfg.SystemUpdateRestartServices = reader.boolValue(cfg.SystemUpdateRestartServices, "SystemUpdate.restart_services", "restart_services")
-	cfg.SystemUpdateTriggerType = reader.stringValue(cfg.SystemUpdateTriggerType, "SystemUpdate.auto_update_trigger_type", "auto_update_trigger_type")
-	cfg.SystemUpdateIntervalHours = reader.intValue(cfg.SystemUpdateIntervalHours, "SystemUpdate.auto_update_interval_hours", "auto_update_interval_hours")
-	cfg.SystemUpdateTime = reader.stringValue(cfg.SystemUpdateTime, "SystemUpdate.auto_update_time", "auto_update_time")
 	cfg.DeviceLimitEnabled = reader.boolValue(cfg.DeviceLimitEnabled, "DeviceLimit.enabled", "DeviceLimit.device_limit_enabled", "device_limit_enabled")
 	cfg.MaxDevices = reader.intValue(cfg.MaxDevices, "DeviceLimit.max_devices", "max_devices")
 	cfg.MaxStreams = reader.intValue(cfg.MaxStreams, "DeviceLimit.max_streams", "max_streams")
@@ -739,12 +724,6 @@ func defaults() Config {
 		SchedulerCleanupAuditLogsTime:        "04:30",
 		SchedulerCleanupTicketImagesTime:     "04:45",
 		SchedulerTickIntervalSeconds:         30,
-		SystemUpdateRepoURL:                  "https://github.com/Prejudice-Studio/Twilight.git",
-		SystemUpdateBranch:                   "main",
-		SystemUpdateRestartServices:          true,
-		SystemUpdateTriggerType:              "interval",
-		SystemUpdateIntervalHours:            24,
-		SystemUpdateTime:                     "04:00",
 		TMDBAPIURL:                           "https://api.themoviedb.org/3",
 		TMDBImageURL:                         "https://image.tmdb.org/t/p",
 		BangumiAPIURL:                        "https://api.bgm.tv/v0",
@@ -955,15 +934,6 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("TWILIGHT_TELEGRAM_GROUP_USER_PANEL_TEMPLATE"); v != "" {
 		cfg.TelegramGroupUserPanelTemplate = strings.ReplaceAll(v, `\n`, "\n")
-	}
-	if v := os.Getenv("TWILIGHT_SYSTEM_UPDATE_ENABLED"); v != "" {
-		cfg.SystemUpdateEnabled = boolValue(v, cfg.SystemUpdateEnabled)
-	}
-	if v := os.Getenv("TWILIGHT_SYSTEM_UPDATE_REPO_URL"); v != "" {
-		cfg.SystemUpdateRepoURL = v
-	}
-	if v := os.Getenv("TWILIGHT_SYSTEM_UPDATE_BRANCH"); v != "" {
-		cfg.SystemUpdateBranch = v
 	}
 	if v := os.Getenv("TWILIGHT_BOT_INTERNAL_SECRET"); v != "" {
 		cfg.BotInternalSecret = v

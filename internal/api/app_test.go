@@ -2145,28 +2145,17 @@ func TestMediaDetailSanitizesPathPartsBeforeUpstreamCall(t *testing.T) {
 	}
 }
 
-func TestSystemUpdateRejectsUnsafeRepoURL(t *testing.T) {
+func TestSystemUpdateRoutesRemoved(t *testing.T) {
 	app := newTestApp(t)
 	_ = doJSON(app, http.MethodPost, "/api/v1/users/register", `{"username":"admin","password":"Admin123456"}`, nil)
 	login := doJSON(app, http.MethodPost, "/api/v1/auth/login", `{"username":"admin","password":"Admin123456"}`, nil)
 	cookie := findCookie(login.Result().Cookies(), "twilight_session")
-	resp := doJSONWithHeaders(app, http.MethodPost, "/api/v1/system/admin/update", `{"repo_url":"https://user:pass@example.com/repo.git","branch":"main"}`, []*http.Cookie{cookie}, map[string]string{"X-Twilight-Client": "webui"})
-	if resp.Code != http.StatusBadRequest {
-		t.Fatalf("unsafe update URL status=%d body=%s", resp.Code, resp.Body.String())
-	}
-}
-
-func TestGitUpdateResponseDoesNotExposeProjectRoot(t *testing.T) {
-	projectRoot, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := applyGitUpdate(context.Background(), "https://example.com/twilight.git", "main", false, true, false)
-	if _, ok := result["project_root"]; ok {
-		t.Fatalf("git update response leaked project_root: %#v", result)
-	}
-	if response := fmt.Sprint(result); strings.Contains(response, projectRoot) {
-		t.Fatalf("git update response leaked working directory %q: %s", projectRoot, response)
+	// 在线更新已移除：V1/V2 旧路径都不应再被注册，返回统一 404 而不是进入更新流程。
+	for _, path := range []string{"/api/v1/system/admin/update", "/api/v2/admin/system/update"} {
+		resp := doJSONWithHeaders(app, http.MethodPost, path, `{"dry_run":true}`, []*http.Cookie{cookie}, map[string]string{"X-Twilight-Client": "webui"})
+		if resp.Code != http.StatusNotFound {
+			t.Fatalf("%s should be unregistered, status=%d body=%s", path, resp.Code, resp.Body.String())
+		}
 	}
 }
 
@@ -2536,6 +2525,15 @@ func TestConfigSchemaExposesRegcodeDecoyAction(t *testing.T) {
 // 漏一个字段 → handleConfigSchemaFull 返回 null（前端显示空）+ renderConfigTOML
 // 写出 "<nil>" 或被清空，等于该字段"存不住 / 读不到"。email_whitelist /
 // email_blacklist / email_validation_mode 曾因此完全失效。
+func TestSystemUpdateIsNotExposedInConfigSchema(t *testing.T) {
+	// 在线更新与调度自动更新均已移除；配置 schema 不得再出现 SystemUpdate 段。
+	for _, section := range configSectionDefs() {
+		if section.Key == "SystemUpdate" {
+			t.Fatalf("SystemUpdate must not be exposed in config schema")
+		}
+	}
+}
+
 func TestConfigValuesCoversEverySchemaField(t *testing.T) {
 	values := configValues(config.Config{})
 	for _, section := range configSectionDefs() {
@@ -2589,21 +2587,6 @@ func TestConfigSchemaRoundTripsEmailLists(t *testing.T) {
 	}
 	if len(cfg.EmailBlacklist) != 1 || cfg.EmailBlacklist[0] != "mailinator.com" {
 		t.Fatalf("email_blacklist 未 round-trip: %#v", cfg.EmailBlacklist)
-	}
-}
-
-func TestSystemUpdateValidationHelpers(t *testing.T) {
-	if _, err := validateUpdateBranch("../main"); err == nil {
-		t.Fatal("expected traversal branch to be rejected")
-	}
-	if _, err := validateUpdateRepoURL("https://user:pass@example.com/repo.git"); err == nil {
-		t.Fatal("expected credentialed repo URL to be rejected")
-	}
-	if _, err := validateUpdateRepoURL("https://example.com/repo.git?token=secret"); err == nil {
-		t.Fatal("expected query-bearing repo URL to be rejected")
-	}
-	if !systemdServicePattern.MatchString("twilight-scheduler") || systemdServicePattern.MatchString("twilight;reboot") {
-		t.Fatal("systemd service name validator is too loose or too strict")
 	}
 }
 
@@ -4880,7 +4863,7 @@ func TestSchedulerJobsPreservesFreshExternalRunningHistory(t *testing.T) {
 
 func TestSchedulerFinishedRunRedactsPersistentFields(t *testing.T) {
 	finished := schedulerFinishedRun(
-		"system_auto_update",
+		"check_expired",
 		"manual",
 		"manual",
 		1,
@@ -7846,11 +7829,14 @@ func TestRenewReactivatesDisabledNonInvitedUser(t *testing.T) {
 	adminCookies := adminLogin.Result().Cookies()
 
 	// 构造一个已过期非邀请普通用户，模拟 check_expired 走完后的终态。
+	// 管理员续期现在要求已绑定 Emby（与自助续期同一规则），因此这里必须给一个
+	// 真实绑定，否则 409 RENEW_REQUIRES_EMBY 会让本用例测不到 Active 复位。
 	target, err := app.store().CreateUser(store.User{
 		Username:  "expired-normal",
 		Role:      store.RoleNormal,
 		Active:    false,
 		ExpiredAt: time.Now().Add(-24 * time.Hour).Unix(),
+		EmbyID:    "emby-expired-normal",
 	})
 	if err != nil {
 		t.Fatal(err)

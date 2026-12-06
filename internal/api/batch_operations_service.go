@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -83,6 +84,32 @@ func (a *App) batchToggleUsers(ctx context.Context, req batchOperationRequest, e
 	return result, nil
 }
 
+// batchRenewalEmbyRequiredMessage 是批量续期/添加天数对单个未绑定 Emby 用户的失败文案。
+const batchRenewalEmbyRequiredMessage = "该账号未绑定 Emby，不能续期或添加天数；请先让用户绑定或开通 Emby 后再操作"
+
+// userMaintenanceFailureCode 把单用户维护操作（续期 / 添加天数）的 Store 错误映射
+// 成批量响应里的结构化错误码与稳定文案，避免把 ErrEmbyRequired 这类业务拒绝
+// 退化成通用 INTERNAL。
+func userMaintenanceFailureCode(err error) (ErrCode, string) {
+	switch {
+	case errors.Is(err, store.ErrEmbyRequired):
+		return ErrRenewRequiresEmby, batchRenewalEmbyRequiredMessage
+	case errors.Is(err, errUserExpiryPermanent):
+		return ErrUserExpiryPermanent, adminAddDaysPermanentMessage
+	case errors.Is(err, errAddDaysInvalid):
+		return ErrAddDaysInvalid, adminAddDaysDaysInvalidMessage
+	case errors.Is(err, store.ErrNotFound):
+		return ErrUserNotFound, userNotFoundMessage
+	default:
+		return ErrInternal, err.Error()
+	}
+}
+
+func userMaintenanceBatchFailure(uid int64, err error) batchFailure {
+	code, message := userMaintenanceFailureCode(err)
+	return batchFailure{UID: uid, Code: code, Message: message}
+}
+
 func (a *App) batchRenewUsers(ctx context.Context, req batchOperationRequest) (batchOperationResult, error) {
 	result := batchOperationResult{
 		Success:     make([]int64, 0),
@@ -95,6 +122,17 @@ func (a *App) batchRenewUsers(ctx context.Context, req batchOperationRequest) (b
 	now := time.Now()
 
 	outcomes, batchErr := a.store().UpdateUsers(uids, func(u *store.User) error {
+		// 管理员续期与自助续期同一约束：必须已有真实 Emby 绑定（非 pending-only）。
+		if err := validateSelfServiceRenewalTarget(*u); err != nil {
+			return err
+		}
+		// 永久账号保持永久：addDaysToExpiry 对永久哨兵会把 base 退化为 now，
+		// 直接调用会把永久静默改成有限期。与单用户 handleAdminRenewUser 的
+		// max(now, ExpiredAt) 语义对齐——永久 + N 天仍是永久，只按续期语义复位启用态。
+		if expiryIsPermanent(u.ExpiredAt) {
+			renewExpiryAndReactivate(u, u.ExpiredAt)
+			return nil
+		}
 		renewExpiryAndReactivate(u, addDaysToExpiry(u.ExpiredAt, req.Days, now))
 		return nil
 	})
@@ -110,11 +148,53 @@ func (a *App) batchRenewUsers(ctx context.Context, req batchOperationRequest) (b
 	} else {
 		for _, uid := range uids {
 			if outcomes[uid] != nil {
-				result.Failed = append(result.Failed, batchFailure{
-					UID:     uid,
-					Code:    ErrInternal,
-					Message: outcomes[uid].Error(),
-				})
+				result.Failed = append(result.Failed, userMaintenanceBatchFailure(uid, outcomes[uid]))
+			} else {
+				result.Success = append(result.Success, uid)
+			}
+		}
+	}
+
+	return result, nil
+}
+
+// batchAddDaysUsers 是"添加天数"的批量实现：在 max(now, ExpiredAt) 上叠加 N 天，
+// 与管理员续期共享绑定/永久账号/天数边界约束，并复用 batchOperationResult。
+func (a *App) batchAddDaysUsers(ctx context.Context, req batchOperationRequest) (batchOperationResult, error) {
+	result := batchOperationResult{
+		Success:     make([]int64, 0),
+		Failed:      make([]batchFailure, 0),
+		SelectedAll: req.SelectAll,
+		Metadata:    map[string]any{"days": req.Days},
+	}
+
+	uids := uniqueInt64s(req.UIDs)
+	now := time.Now()
+
+	outcomes, batchErr := a.store().UpdateUsers(uids, func(u *store.User) error {
+		newExpiry, err := addDaysToUserExpiry(*u, req.Days, now)
+		if err != nil {
+			return err
+		}
+		if err := validateSelfServiceRenewalTarget(*u); err != nil {
+			return err
+		}
+		renewExpiryAndReactivate(u, newExpiry)
+		return nil
+	})
+
+	if batchErr != nil {
+		for _, uid := range uids {
+			result.Failed = append(result.Failed, batchFailure{
+				UID:     uid,
+				Code:    ErrInternal,
+				Message: batchErr.Error(),
+			})
+		}
+	} else {
+		for _, uid := range uids {
+			if outcomes[uid] != nil {
+				result.Failed = append(result.Failed, userMaintenanceBatchFailure(uid, outcomes[uid]))
 			} else {
 				result.Success = append(result.Success, uid)
 			}

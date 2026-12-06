@@ -522,6 +522,24 @@ func (a *App) embyDisableUserForUnbind(ctx context.Context, userID string) (bool
 // embyShouldEnableUser 是所有“启用 Emby”路径的共同闸门。换绑未完成的账号一律不放开：
 // 管理员手动启用、签到自动续期、绑定/开通 Emby 都不能绕过“先完成 Telegram 绑定”。
 func (a *App) embyShouldEnableUser(u store.User) bool {
+	return embyWebStateAllowsEnable(u)
+}
+
+// embyWebStateAllowsEnable 判定本地 Web 状态是否允许启用远端 Emby。
+//
+// **权威字段是 User.Active**：管理员禁用、批量禁用、签到到期（check_expired）、
+// Telegram 群组成员校验都通过 store.SetUserActiveAtomic 把 Active 置 false
+// （internal/store/store.go 的 SetUserActiveAtomic 与 DisableUserForTelegramMembership），
+// User.DisabledReason 只是停用原因注解，不是判定依据。
+//
+// User.EmbyDisabled 是“Emby 侧状态”的本地镜像（见 mirrorEmbyDisabled），
+// **不参与**本判定：管理员单独封禁过 Emby 的账号（Active=true、EmbyDisabled=true）
+// 必须仍然可以被重新启用，否则“解禁”永远没有入口。把它当作 Web 禁用依据会让
+// 判定与产品语义相反。
+//
+// 这条函数被 embyToggleDecision 复用，因此“Web 禁用不得被 Emby 启用绕过”
+// 与其它启用路径共享同一个语义，不会出现两套口径。
+func embyWebStateAllowsEnable(u store.User) bool {
 	return u.Active && !embyAccessExpired(u) && !u.RebindingInProgress
 }
 

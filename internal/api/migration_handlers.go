@@ -662,8 +662,6 @@ func migrationConfigFieldPortable(section, field string) bool {
 		return field == "migration_panel_enabled"
 	case "API":
 		return field == "max_upload_size"
-	case "SystemUpdate":
-		return false
 	default:
 		return true
 	}

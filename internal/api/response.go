@@ -111,8 +111,8 @@ func failWithCode(w http.ResponseWriter, status int, code ErrCode, message strin
 	writeJSONWithCode(w, status, false, code, redactSensitiveText(message), nil)
 }
 
-// failWithCodeData 在 failWithCode 基础上允许返回 data（如 system_update 的
-// 详细 results 列表）。其它路径请优先用 failWithCode；只有本身就需要把诊断
+// failWithCodeData 在 failWithCode 基础上允许返回 data（如需要随错误返回结构化
+// 诊断数据的列表响应）。其它路径请优先用 failWithCode；只有本身就需要把诊断
 // 上下文一并下发的接口才使用本函数。
 func failWithCodeData(w http.ResponseWriter, status int, code ErrCode, message string, data any) {
 	writeJSONWithCode(w, status, false, code, redactSensitiveText(message), data)

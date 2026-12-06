@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -762,9 +763,25 @@ func (a *App) handleAdminRenewUser(w http.ResponseWriter, r *http.Request, param
 		failWithCode(w, http.StatusBadRequest, ErrBadRequest, "days 不能超过 36500")
 		return
 	}
+	// 续期（含永久续期）要求目标账号已有真实 Emby 绑定：管理员续期与自助续期、
+	// type=2 续期码遵循同一条产品规则，不再作为绕过 Emby 资格的覆盖入口。
+	// 注册/白名单码仍可通过 PendingEmby 发放待开通资格，那属于发资格而非续期。
+	target, okUser := a.store().User(uid)
+	if !okUser {
+		failWithCode(w, http.StatusNotFound, ErrUserNotFound, userNotFoundMessage)
+		return
+	}
+	if err := validateSelfServiceRenewalTarget(target); err != nil {
+		failWithCode(w, http.StatusConflict, ErrRenewRequiresEmby, adminRenewRequiresEmbyMessage)
+		return
+	}
 	var expiredBefore int64
 	var activeBefore bool
 	u, err := a.store().UpdateUser(uid, func(u *store.User) error {
+		// 锁内复核：读取目标快照与真正写入之间可能发生解绑/换绑。
+		if err := validateSelfServiceRenewalTarget(*u); err != nil {
+			return err
+		}
 		expiredBefore, activeBefore = u.ExpiredAt, u.Active
 		if days < 0 {
 			renewExpiryAndReactivate(u, permanentExpiryUnix)
@@ -780,6 +797,10 @@ func (a *App) handleAdminRenewUser(w http.ResponseWriter, r *http.Request, param
 		renewExpiryAndReactivate(u, base+days*86400)
 		return nil
 	})
+	if errors.Is(err, store.ErrEmbyRequired) {
+		failWithCode(w, http.StatusConflict, ErrRenewRequiresEmby, adminRenewRequiresEmbyMessage)
+		return
+	}
 	if statusFromError(w, err) {
 		return
 	}
@@ -789,6 +810,111 @@ func (a *App) handleAdminRenewUser(w http.ResponseWriter, r *http.Request, param
 		"after":  map[string]any{"expired_at": publicExpiryUnix(u.ExpiredAt), "active": u.Active},
 	})
 	ok(w, "续期成功", publicUser(u))
+}
+
+// adminRenewRequiresEmbyMessage 是管理员续期被"未绑定 Emby"拒绝时的文案。
+const adminRenewRequiresEmbyMessage = "该账号未绑定 Emby，不能续期；请先让用户绑定或开通 Emby 后再操作"
+
+// adminAddDaysRequiresEmbyMessage 是"添加天数"被"未绑定 Emby"拒绝时的文案。
+const adminAddDaysRequiresEmbyMessage = "该账号未绑定 Emby，不能添加天数；请先让用户绑定或开通 Emby 后再操作"
+
+// adminAddDaysPermanentMessage 是"添加天数"命中永久账号时的文案。
+const adminAddDaysPermanentMessage = "该账号为永久有效期，无需添加天数；如需改为有限期请使用「设置到期时间」"
+
+// adminAddDaysDaysInvalidMessage 是 add-days 天数参数非法时的统一文案（单/批共用）。
+const adminAddDaysDaysInvalidMessage = "days 必须为 1-36500 的整数（不接受小数）"
+
+// integerPayloadValue 只接受整数值，用于 add-days 这类"天数"参数：JSON 整数、
+// 整值 float（30.0）与纯整数字符串（"30"）接受；1.5 / "1.5" / true / null 拒绝。
+// 与 intValue 的区别是后者对 float64 静默截断（1.5 → 1），会把非法输入变成一次
+// 少一天的操作；返回 (0,false) 由 handler 映射为 400 ADD_DAYS_INVALID。
+func integerPayloadValue(payload map[string]any, key string) (int, bool) {
+	raw, ok := payload[key]
+	if !ok {
+		return 0, false
+	}
+	switch v := raw.(type) {
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) || v < math.MinInt32 || v > math.MaxInt32 {
+			return 0, false
+		}
+		return int(v), true
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return 0, false
+		}
+		return n, true
+	default:
+		return 0, false
+	}
+}
+
+// handleAdminAddDays 在 max(now, ExpiredAt) 之上叠加 N 天（与管理员续期同一叠加
+// 语义），但作为独立入口便于 UI 表达"添加天数"。约束与续期一致：
+//   - 目标账号必须已有真实 Emby 绑定（EmbyID 非空且非 pending-only）；
+//   - 永久账号拒绝（USER_EXPIRY_PERMANENT），避免静默 no-op 或把永久改有限期；
+//   - days 必须为 1-36500 的整数（小数不截断，直接 400 ADD_DAYS_INVALID）。
+func (a *App) handleAdminAddDays(w http.ResponseWriter, r *http.Request, params Params) {
+	uid, _ := int64Param(params, "uid")
+	payload := decodeMap(r)
+	days, daysOK := integerPayloadValue(payload, "days")
+	if !daysOK || days < 1 || days > maxAddDaysDays {
+		failWithCode(w, http.StatusBadRequest, ErrAddDaysInvalid, adminAddDaysDaysInvalidMessage)
+		return
+	}
+	target, okUser := a.store().User(uid)
+	if !okUser {
+		failWithCode(w, http.StatusNotFound, ErrUserNotFound, userNotFoundMessage)
+		return
+	}
+	if expiryIsPermanent(target.ExpiredAt) {
+		failWithCode(w, http.StatusConflict, ErrUserExpiryPermanent, adminAddDaysPermanentMessage)
+		return
+	}
+	if err := validateSelfServiceRenewalTarget(target); err != nil {
+		failWithCode(w, http.StatusConflict, ErrRenewRequiresEmby, adminAddDaysRequiresEmbyMessage)
+		return
+	}
+	var expiredBefore int64
+	var activeBefore bool
+	u, err := a.store().UpdateUser(uid, func(u *store.User) error {
+		// 锁内复核绑定与永久状态：预检与写入之间可能发生解绑或改为永久。
+		newExpiry, calcErr := addDaysToUserExpiry(*u, days, time.Now())
+		if calcErr != nil {
+			return calcErr
+		}
+		if err := validateSelfServiceRenewalTarget(*u); err != nil {
+			return err
+		}
+		expiredBefore, activeBefore = u.ExpiredAt, u.Active
+		renewExpiryAndReactivate(u, newExpiry)
+		return nil
+	})
+	switch {
+	case errors.Is(err, errAddDaysInvalid):
+		failWithCode(w, http.StatusBadRequest, ErrAddDaysInvalid, adminAddDaysDaysInvalidMessage)
+		return
+	case errors.Is(err, errUserExpiryPermanent):
+		failWithCode(w, http.StatusConflict, ErrUserExpiryPermanent, adminAddDaysPermanentMessage)
+		return
+	case errors.Is(err, store.ErrEmbyRequired):
+		failWithCode(w, http.StatusConflict, ErrRenewRequiresEmby, adminAddDaysRequiresEmbyMessage)
+		return
+	}
+	if statusFromError(w, err) {
+		return
+	}
+	a.audit(r, "admin_add_days", "admin", uid, map[string]any{
+		"days": days, "username": u.Username,
+		"before": map[string]any{"expired_at": publicExpiryUnix(expiredBefore), "active": activeBefore},
+		"after":  map[string]any{"expired_at": publicExpiryUnix(u.ExpiredAt), "active": u.Active},
+	})
+	ok(w, "已添加天数", publicUser(u))
 }
 
 // setUserExpiry 绝对式设置用户到期时间，区别于 handleAdminRenewUser 的叠加续期：

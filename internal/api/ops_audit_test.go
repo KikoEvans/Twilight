@@ -71,12 +71,6 @@ func TestOpsHighRiskActionsWriteExplicitAudit(t *testing.T) {
 		t.Fatalf("config sweep audit missing: status=%d body=%s", rr.Code, rr.Body.String())
 	}
 
-	// 系统更新 dry-run 不写审计。
-	_ = doJSON(app, http.MethodPost, "/api/v2/admin/system/update", `{"dry_run":true}`, admin)
-	if auditActionCount(app, "system_update") != 0 || auditPathTemplateCount(app, "system/update") != 0 {
-		t.Fatal("system update dry-run must not be audited")
-	}
-
 	// 数据库备份创建 / 删除。
 	for i := 0; i < 2; i++ {
 		if rr := doJSON(app, http.MethodPost, "/api/v2/admin/database/backup", `{"note":"n"}`, admin); rr.Code != http.StatusOK {

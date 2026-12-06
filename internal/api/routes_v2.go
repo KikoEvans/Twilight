@@ -208,6 +208,7 @@ func (a *App) registerV2Routes() {
 	a.add(http.MethodPost, "/api/v2/admin/users/sync-bindings", AuthAdmin, a.handleSyncBindings)
 	a.add(http.MethodPost, "/api/v2/admin/users/:uid/refresh-status", AuthAdmin, a.handleV2AdminRefreshUserStatus)
 	a.add(http.MethodPost, "/api/v2/admin/users/:uid/renew", AuthAdmin, a.handleV2AdminRenewUser)
+	a.add(http.MethodPost, "/api/v2/admin/users/:uid/add-days", AuthAdmin, a.handleV2AdminAddDays)
 	a.add(http.MethodPost, "/api/v2/admin/users/:uid/cancel-permanent", AuthAdmin, a.handleV2AdminCancelPermanent)
 
 	a.add(http.MethodPost, "/api/v2/admin/users/:uid/set-expiry", AuthAdmin, a.handleV2AdminSetUserExpiry)
@@ -221,6 +222,7 @@ func (a *App) registerV2Routes() {
 	a.add(http.MethodPost, "/api/v2/admin/users/batch/disable", AuthAdmin, a.handleV2BatchDisableUsers)
 	a.add(http.MethodPost, "/api/v2/admin/users/batch/enable", AuthAdmin, a.handleV2BatchEnableUsers)
 	a.add(http.MethodPost, "/api/v2/admin/users/batch/renew", AuthAdmin, a.handleV2BatchRenewUsers)
+	a.add(http.MethodPost, "/api/v2/admin/users/batch/add-days", AuthAdmin, a.handleV2BatchAddDaysUsers)
 	a.add(http.MethodPost, "/api/v2/admin/users/batch/delete", AuthAdmin, a.handleV2BatchDeleteUsers)
 	a.add(http.MethodPost, "/api/v2/admin/users/batch/emby-enable", AuthAdmin, a.handleV2BatchEmbyEnable)
 	a.add(http.MethodPost, "/api/v2/admin/users/batch/emby-disable", AuthAdmin, a.handleV2BatchEmbyDisable)
@@ -307,7 +309,6 @@ func (a *App) registerV2Routes() {
 	a.add(http.MethodPost, "/api/v2/system/emby-urls/probe", AuthUser, a.handleV2EmbyURLProbe)
 	a.add(http.MethodGet, "/api/v2/admin/config", AuthAdmin, a.handleV2AdminConfig)
 	a.add(http.MethodGet, "/api/v2/admin/runtime/logs/stream", AuthAdmin, a.handleV2RuntimeLogStream)
-	a.add(http.MethodPost, "/api/v2/admin/system/update", AuthAdmin, a.handleV2SystemUpdate)
 	a.add(http.MethodPost, "/api/v2/admin/developer-mode/activate", AuthAdmin, a.handleV2DeveloperModeActivate)
 
 	// Emby extension resources: status, search, latest, sessions/count, images

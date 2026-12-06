@@ -131,7 +131,7 @@ func schedulerJobsForTest(t *testing.T, app *App) (map[string]map[string]any, ma
 
 // TestSchedulerJobsTimezoneAndDisabledNextRun 回归排程缺口：
 //   - 返回调度时区，cron_daily 的下次时间按该时区计算；
-//   - 不会自动执行的任务（cleanup_unlinked_emby、未开启的 system_auto_update）不显示下次时间；
+//   - 不会自动执行的任务（cleanup_unlinked_emby）不显示下次时间；
 //   - 群成员巡检与绑定检查有自己的默认时间，不再都挤在 03:00。
 func TestSchedulerJobsTimezoneAndDisabledNextRun(t *testing.T) {
 	app := newTestApp(t)
@@ -140,7 +140,6 @@ func TestSchedulerJobsTimezoneAndDisabledNextRun(t *testing.T) {
 	app.cfg().SchedulerExpiredCheckTime = "03:00"
 	app.cfg().SchedulerGroupMembershipCheckTime = "03:10"
 	app.cfg().SchedulerTelegramBindingsCheckTime = "03:20"
-	app.cfg().SystemUpdateEnabled = false
 	// This cycle already completed; without it an overdue daily job is due now.
 	if err := app.store().AddSchedulerRun(store.SchedulerRun{JobID: "check_expired", Type: "auto", Status: "success", StartedAt: time.Now().Unix(), FinishedAt: time.Now().Unix()}); err != nil {
 		t.Fatal(err)
@@ -153,7 +152,7 @@ func TestSchedulerJobsTimezoneAndDisabledNextRun(t *testing.T) {
 	if next.Hour() != 3 || next.Minute() != 0 {
 		t.Fatalf("check_expired should run at 03:00 Asia/Tokyo, got %s", next)
 	}
-	for _, id := range []string{"cleanup_unlinked_emby", "system_auto_update"} {
+	for _, id := range []string{"cleanup_unlinked_emby"} {
 		if jobs[id]["next_run_at"] != nil || !boolish(jobs[id]["auto_disabled"]) {
 			t.Fatalf("%s must not show a next run time: %#v", id, jobs[id])
 		}

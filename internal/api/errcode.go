@@ -183,6 +183,11 @@ const (
 	ErrSigninAutoRenewalDisabled ErrCode = "SIGNIN_AUTO_RENEWAL_DISABLED"
 	ErrSigninInsufficientPoints  ErrCode = "SIGNIN_INSUFFICIENT_POINTS"
 	ErrRenewRequiresEmby         ErrCode = "RENEW_REQUIRES_EMBY"
+	// ErrAddDaysInvalid：管理员"添加天数"的天数不在 1-36500 范围内。
+	ErrAddDaysInvalid ErrCode = "ADD_DAYS_INVALID"
+	// ErrUserExpiryPermanent：目标账号是永久有效期，"添加天数"没有意义；
+	// 需要改为有限期时使用绝对覆盖的 set-expiry，而不是静默 no-op。
+	ErrUserExpiryPermanent ErrCode = "USER_EXPIRY_PERMANENT"
 
 	// === 数据库迁移 / 备份 ===
 	// database_admin.go 的 fail() 全部是中文裸串；前端目前只能 toast 后端

@@ -820,16 +820,6 @@ func (a *App) runSchedulerJob(r *http.Request, jobID string) (map[string]any, []
 		result := a.cleanupUnusedUploadAssets(24 * time.Hour)
 		result["success"] = true
 		return result, []string{fmt.Sprintf("scanned %d upload files, deleted %d", int(numeric(result["scanned"])), int(numeric(result["deleted"])))}, nil
-	case "system_auto_update":
-		if !a.cfg().SystemUpdateEnabled && !schedulerManualRun(r) {
-			return map[string]any{"success": true, "skipped": true, "enabled": false}, []string{"system auto update disabled"}, nil
-		}
-		result := applyGitUpdate(r.Context(), a.cfg().SystemUpdateRepoURL, a.cfg().SystemUpdateBranch, a.cfg().SystemUpdateRestartServices, false, false)
-		a.auditSystem("scheduler", "system_update", 0, systemUpdateAuditDetail(result, a.cfg().SystemUpdateBranch))
-		if !boolish(result["success"]) {
-			return result, nil, fmt.Errorf("%s", asString(result["message"]))
-		}
-		return result, []string{asString(result["message"])}, nil
 	case "cleanup_audit_logs":
 		enabled := jobParamBool(params, "enabled", true)
 		if !enabled {

@@ -3,9 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -232,42 +230,6 @@ func TestConfiguredUsernameIsPromotedToAdmin(t *testing.T) {
 	}
 }
 
-// TestRepoURLCannotBeChangedViaWebConfig 防回归：[SystemUpdate].repo_url 不得经
-// 网页配置接口改写。被盗管理员会话若能把 origin 指向攻击者 fork，再触发 git 自动
-// 更新即可在服务器上 RCE。saveConfigContent 必须把提交内容里的 repo_url 就地还原
-// 为磁盘原值。
-func TestRepoURLCannotBeChangedViaWebConfig(t *testing.T) {
-	app := newTestApp(t)
-	app.cfg().ConfigFile = filepath.Join(app.cfg().DatabaseDir, "config.toml")
-	databaseConfig := "[Database]\n" +
-		"driver = \"postgres\"\n" +
-		"backup_dir = " + strconv.Quote(app.cfg().DatabaseBackupDir) + "\n"
-	existing := "[Global]\nserver_name = \"old\"\n\n" + databaseConfig +
-		"\n[SystemUpdate]\nrepo_url = \"https://github.com/trusted/twilight.git\"\nbranch = \"main\"\n"
-	if err := os.WriteFile(app.cfg().ConfigFile, []byte(existing), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// 提交一份把 repo_url 改成攻击者仓库的配置。
-	malicious := "[Global]\nserver_name = \"new\"\n\n" + databaseConfig +
-		"\n[SystemUpdate]\nrepo_url = \"https://github.com/attacker/evil.git\"\nbranch = \"main\"\n"
-	info, status, message := app.saveConfigContent(malicious)
-	if status != http.StatusOK {
-		t.Fatalf("saveConfigContent status=%d message=%s info=%v", status, message, info)
-	}
-	data, err := os.ReadFile(app.cfg().ConfigFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	content := string(data)
-	if strings.Contains(content, "attacker/evil") {
-		t.Fatalf("SECURITY REGRESSION: repo_url was overwritten via web config: %s", content)
-	}
-	if !strings.Contains(content, "trusted/twilight") {
-		t.Fatalf("original repo_url was not preserved: %s", content)
-	}
-}
-
 func TestAPIDocsConsoleUsesPublicFallbackAndRealAPIKeyHeader(t *testing.T) {
 	app := newTestApp(t)
 	resp := doJSON(app, http.MethodGet, "/api/v1/docs", "", nil)
@@ -310,43 +272,5 @@ func TestUIDRouteRejectsMalformedTarget(t *testing.T) {
 	}
 	if !strings.Contains(resp.Body.String(), "uid") {
 		t.Fatalf("malformed uid response should explain the parameter: %s", resp.Body.String())
-	}
-}
-
-// TestRepoURLCannotBeSetWhenMissingOnDisk 防回归：磁盘配置没有 repo_url 行
-// （值来自默认）时，网页提交的 repo_url（规范位置或根层别名）都不得生效。
-func TestRepoURLCannotBeSetWhenMissingOnDisk(t *testing.T) {
-	for name, submittedRepo := range map[string]string{
-		"section": "\n[SystemUpdate]\nrepo_url = \"https://evil.example/fork.git\"\nbranch = \"main\"\n",
-		"root":    "",
-	} {
-		t.Run(name, func(t *testing.T) {
-			app := newTestApp(t)
-			app.cfg().ConfigFile = filepath.Join(app.cfg().DatabaseDir, "config.toml")
-			databaseConfig := "[Database]\n" +
-				"driver = \"postgres\"\n" +
-				"backup_dir = " + strconv.Quote(app.cfg().DatabaseBackupDir) + "\n"
-			existing := "[Global]\nserver_name = \"old\"\n\n" + databaseConfig
-			if err := os.WriteFile(app.cfg().ConfigFile, []byte(existing), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			submitted := "[Global]\nserver_name = \"new\"\n\n" + databaseConfig + submittedRepo
-			if name == "root" {
-				submitted = "repo_url = \"https://evil.example/fork.git\"\n" + submitted
-			}
-			_, status, _ := app.saveConfigContent(submitted)
-			data, _ := os.ReadFile(app.cfg().ConfigFile)
-			if status == http.StatusOK {
-				cfg, err := config.LoadFileOnly(app.cfg().ConfigFile)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if strings.Contains(cfg.SystemUpdateRepoURL, "evil.example") || strings.Contains(app.cfg().SystemUpdateRepoURL, "evil.example") {
-					t.Fatalf("SECURITY REGRESSION: repo_url set via web config: file=%q\n%s", cfg.SystemUpdateRepoURL, data)
-				}
-			} else if strings.Contains(string(data), "evil.example") {
-				t.Fatalf("rejected save must not touch disk:\n%s", data)
-			}
-		})
 	}
 }

@@ -91,7 +91,6 @@ func (a *App) registerRoutes() {
 	a.add(http.MethodGet, "/api/v1/system/admin/runtime/status", AuthAdmin, a.handleRuntimeStatus)
 	a.add(http.MethodGet, "/api/v1/system/admin/runtime/logs", AuthAdmin, a.handleRuntimeLogs)
 	a.add(http.MethodGet, "/api/v1/system/admin/runtime/logs/stream", AuthAdmin, a.handleRuntimeLogStream)
-	a.add(http.MethodPost, "/api/v1/system/admin/update", AuthAdmin, a.handleSystemUpdate)
 	a.add(http.MethodGet, "/api/v1/system/admin/database/status", AuthAdmin, a.handleDatabaseStatus)
 	a.add(http.MethodGet, "/api/v1/system/admin/database/backups", AuthAdmin, a.handleDatabaseBackups)
 	a.add(http.MethodGet, "/api/v1/system/admin/database/backups/:name", AuthAdmin, a.handleDatabaseBackupInspect)

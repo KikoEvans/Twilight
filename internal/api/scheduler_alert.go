@@ -13,7 +13,7 @@ import (
 // schedulerRetryableJobs 是可以在失败后自动重试一次的每日任务：重复执行不会产生额外
 // 副作用（不会重发通知、不会重复封禁）。expiry_reminders 会重发提醒、
 // enforce_group_membership 的失败（群组层级错误 / 熔断）需要人工判断、
-// system_auto_update 与删除远端账号的任务都不在此列。
+// 删除远端账号的任务不在此列。
 var schedulerRetryableJobs = map[string]bool{
 	"check_expired":                     true,
 	"check_expiring":                    true,

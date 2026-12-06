@@ -34,7 +34,3 @@ upload_folder = "uploads"
 # 生产 HTTPS 反向代理下保持 true；内网/公网 IP 纯 HTTP 访问（如 http://<ip>:3000）请改为 false
 # （或设置环境变量 TWILIGHT_SESSION_COOKIE_SECURE=false，也可在后台修改），否则浏览器会丢弃 Secure Cookie 导致登录后立刻退回登录页
 session_cookie_secure = true
-
-[SystemUpdate]
-auto_update_enabled = false
-repo_url = "https://github.com/KikoEvans/Twilight.git"

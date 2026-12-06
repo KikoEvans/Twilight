@@ -440,12 +440,6 @@ func (a *App) saveConfigContentLocked(content, expectedRevision string) (map[str
 	if err := preserveTwoFactorConfigKey(content, string(existing)); err != nil {
 		return nil, http.StatusBadRequest, "two_factor_key 只能在服务器配置文件或环境变量中修改"
 	}
-	// repo_url 与 admin_uids/admin_usernames 同属"禁止网页改写"字段：无论磁盘原文
-	// 是否写了 repo_url 行，写盘前一律强制为磁盘文件本身解析出的值（见
-	// enforceProtectedRepoURL）。
-	if status, message := enforceRepoURLForSave(configFile, &content); status != http.StatusOK {
-		return nil, status, message
-	}
 	if err := validateConfigContent(configFile, []byte(content)); err != nil {
 		return nil, http.StatusBadRequest, "配置校验失败"
 	}
@@ -541,9 +535,6 @@ func (a *App) saveInitialSetupConfigContentLocked(content, adminUsername string)
 	if err := preserveTwoFactorConfigKey(content, string(existing)); err != nil {
 		return nil, http.StatusBadRequest, "two_factor_key 只能在服务器配置文件或环境变量中修改"
 	}
-	if status, message := enforceRepoURLForSave(configFile, &content); status != http.StatusOK {
-		return nil, status, message
-	}
 	if err := validateConfigContent(configFile, []byte(content)); err != nil {
 		return nil, http.StatusBadRequest, "配置校验失败"
 	}
@@ -582,23 +573,6 @@ func (a *App) saveInitialSetupConfigContentLocked(content, adminUsername string)
 		info["backup_path"] = backupInfo.Path
 	}
 	return info, http.StatusOK, ""
-}
-
-// enforceRepoURLForSave 是两条写盘路径共用的 repo_url 强制入口。
-func enforceRepoURLForSave(configFile string, content *string) (int, string) {
-	protected, err := protectedRepoURL(configFile)
-	if err != nil {
-		return http.StatusInternalServerError, "读取配置失败"
-	}
-	enforced, err := enforceProtectedRepoURL(configFile, *content, protected)
-	if err != nil {
-		if errors.Is(err, errProtectedRepoURL) {
-			return http.StatusBadRequest, "repo_url 只能在服务器配置文件或环境变量中修改"
-		}
-		return http.StatusBadRequest, "配置校验失败"
-	}
-	*content = enforced
-	return http.StatusOK, ""
 }
 
 func normalizeConfigContent(configFile, content string) (string, error) {
@@ -806,66 +780,6 @@ func protectedAdminConfigLine(trimmed string) bool {
 	}
 }
 
-// errProtectedRepoURL 表示提交内容试图（含经别名键）改写 git 自动更新来源。
-var errProtectedRepoURL = errors.New("system update repo_url is not editable from web config")
-
-// protectedRepoURL 返回写盘时 [SystemUpdate].repo_url 必须保持的值：磁盘配置
-// 文件本身（不含 env / .local 覆盖）解析出的值；文件里没有该键时就是代码默认值。
-//
-// 威胁模型：repo_url 决定 git 自动更新 pull 的 origin。若允许网页改写，被盗的
-// 管理员会话可把 origin 指向攻击者 fork，再触发更新即可植入恶意代码。该字段
-// 只能由运维在配置文件 / 环境变量侧设定。旧实现只在磁盘原文找得到
-// [SystemUpdate] 下的 repo_url 行时才还原，文件里没有该行（值来自默认）、
-// 用引号键或根层裸键时会直接放行。
-func protectedRepoURL(configFile string) (string, error) {
-	cfg, err := config.LoadFileOnly(configFile)
-	if err != nil {
-		return "", err
-	}
-	return cfg.SystemUpdateRepoURL, nil
-}
-
-// loadConfigContentFileOnly 把一段候选配置按"仅文件"口径解析（与 config.Load 同一个
-// 读取器，别名、大小写规则完全一致）。
-func loadConfigContentFileOnly(configFile, content string) (config.Config, error) {
-	dir := filepath.Dir(configFile)
-	tmpPath := filepath.Join(dir, ".twilight_config_probe_"+strconv.FormatInt(time.Now().UnixNano(), 10)+".toml")
-	if err := os.WriteFile(tmpPath, []byte(content), 0o600); err != nil {
-		return config.Config{}, err
-	}
-	defer os.Remove(tmpPath)
-	return config.LoadFileOnly(tmpPath)
-}
-
-// enforceProtectedRepoURL 在已规范化的候选内容上强制 repo_url = protected：
-//  1. 规范位置 [SystemUpdate].repo_url 直接改写为 protected（静默，兼容"原样回传"的
-//     正常保存与配置还原）；
-//  2. 再用真实读取器解析一次，若经别名（根层 repo_url、大小写不同的表名等）仍解析
-//     出别的值，直接拒绝保存。
-func enforceProtectedRepoURL(configFile, content, protected string) (string, error) {
-	cfg, err := loadConfigContentFileOnly(configFile, content)
-	if err != nil {
-		return "", err
-	}
-	if cfg.SystemUpdateRepoURL != protected {
-		values := configValues(cfg)
-		values["SystemUpdate"]["repo_url"] = protected
-		ensureTicketDefaults(values)
-		content, err = mergeConfigTOML(content, values)
-		if err != nil {
-			return "", err
-		}
-		cfg, err = loadConfigContentFileOnly(configFile, content)
-		if err != nil {
-			return "", err
-		}
-	}
-	if cfg.SystemUpdateRepoURL != protected {
-		return "", errProtectedRepoURL
-	}
-	return content, nil
-}
-
 func writeConfigBackupBytes(configFile, backupDir string, content []byte) (store.BackupInfo, error) {
 	if len(content) == 0 {
 		return store.BackupInfo{}, store.ErrNotFound
@@ -1026,7 +940,6 @@ var (
 
 func configSectionDefs() []configSectionDef {
 	selectDriver := []map[string]any{{"label": "PostgreSQL（推荐）", "value": "postgres"}, {"label": "Go JSON 文件（兼容）", "value": "json"}}
-	selectUpdate := []map[string]any{{"label": "按间隔", "value": "interval"}, {"label": "每日固定时间", "value": "daily"}, {"label": "手动", "value": "manual"}}
 	selectRegCodeRandom := regCodeRandomAlgorithmOptions()
 	selectRegcodeDecoyAction := regcodeDecoyActionOptions()
 	return []configSectionDef{
@@ -1198,15 +1111,6 @@ func configSectionDefs() []configSectionDef {
 			{Key: "cleanup_audit_logs_time", Label: "审计日志清理时间", Type: "string", Description: "每日 HH:MM，按保留策略清理过期审计日志"},
 			{Key: "cleanup_ticket_images_time", Label: "工单图片清理时间", Type: "string", Description: "每日 HH:MM，按保留天数清理已关闭工单的图片附件"},
 		}},
-		{Key: "SystemUpdate", Title: "自动更新", Description: "Git 拉取和服务重启", Category: "ops", Collapsed: true, Fields: []configFieldDef{
-			{Key: "auto_update_enabled", Label: "启用自动更新", Type: "bool", Description: "允许调度任务自动拉取更新"},
-			{Key: "repo_url", Label: "仓库 URL", Type: "string", Description: "仅支持无凭据 HTTPS 仓库"},
-			{Key: "branch", Label: "分支", Type: "string", Description: "目标分支"},
-			{Key: "restart_services", Label: "重启服务", Type: "bool", Description: "更新后重启 systemd 服务"},
-			{Key: "auto_update_trigger_type", Label: "触发方式", Type: "select", Description: "按间隔或每日固定时间", Options: selectUpdate},
-			{Key: "auto_update_interval_hours", Label: "更新间隔", Type: "int", Description: "小时"},
-			{Key: "auto_update_time", Label: "更新时间", Type: "string", Description: "每日 HH:MM"},
-		}},
 		{Key: "Notification", Title: "通知", Description: "用户通知策略与登录通知模板", Category: "policy", Collapsed: true, Fields: []configFieldDef{
 			{Key: "enabled", Label: "到期提醒总开关", Type: "bool", Description: "控制自动及手动到期提醒；其他事件使用各自的通知开关"},
 			{Key: "login_telegram_enabled", Label: "登录 TG 通知", Type: "bool", Description: "同时需要用户开启登录 TG 通知"},
@@ -1333,7 +1237,6 @@ func configValues(cfg config.Config) map[string]map[string]any {
 		},
 		"Security":     {"two_factor_enrollment_enabled": cfg.TwoFactorEnrollmentEnabled, "forgot_password_enabled": cfg.ForgotPasswordEnabled, "forgot_password_emby_enabled": cfg.ForgotPasswordEmbyEnabled, "forgot_password_email_enabled": cfg.ForgotPasswordEmailEnabled, "bot_internal_secret": cfg.BotInternalSecret},
 		"Scheduler":    {"enabled": cfg.SchedulerEnabled, "tick_interval_seconds": cfg.SchedulerTickIntervalSeconds, "expired_check_time": cfg.SchedulerExpiredCheckTime, "expiring_check_time": cfg.SchedulerExpiringCheckTime, "daily_stats_time": cfg.SchedulerDailyStatsTime, "session_cleanup_interval": cfg.SchedulerSessionCleanupInterval, "emby_reconcile_interval": cfg.SchedulerEmbyReconcileInterval, "cleanup_no_emby_time": cfg.SchedulerCleanupNoEmbyTime, "timezone": cfg.SchedulerTimezone, "group_membership_check_time": cfg.SchedulerGroupMembershipCheckTime, "telegram_bindings_check_time": cfg.SchedulerTelegramBindingsCheckTime, "failure_notify": cfg.SchedulerFailureNotify, "retry_failed_after_minutes": cfg.SchedulerRetryFailedAfterMinutes, "auto_backup_enabled": cfg.SchedulerAutoBackupEnabled, "auto_backup_time": cfg.SchedulerAutoBackupTime, "auto_backup_keep": cfg.SchedulerAutoBackupKeep, "cleanup_pending_emby_time": cfg.SchedulerCleanupPendingEmbyTime, "cleanup_unused_uploads_time": cfg.SchedulerCleanupUnusedUploadsTime, "cleanup_audit_logs_time": cfg.SchedulerCleanupAuditLogsTime, "cleanup_ticket_images_time": cfg.SchedulerCleanupTicketImagesTime},
-		"SystemUpdate": {"auto_update_enabled": cfg.SystemUpdateEnabled, "repo_url": cfg.SystemUpdateRepoURL, "branch": cfg.SystemUpdateBranch, "restart_services": cfg.SystemUpdateRestartServices, "auto_update_trigger_type": cfg.SystemUpdateTriggerType, "auto_update_interval_hours": cfg.SystemUpdateIntervalHours, "auto_update_time": cfg.SystemUpdateTime},
 		"Notification": {"login_telegram_enabled": cfg.LoginNotifyTelegramEnabled, "login_email_enabled": cfg.LoginNotifyEmailEnabled, "expiry_telegram_enabled": cfg.ExpiryNotifyTelegramEnabled, "expiry_email_enabled": cfg.ExpiryNotifyEmailEnabled, "ticket_telegram_enabled": cfg.TicketNotifyTelegramEnabled, "ticket_email_enabled": cfg.TicketNotifyEmailEnabled, "scheduler_telegram_enabled": cfg.SchedulerNotifyTelegramEnabled, "scheduler_email_enabled": cfg.SchedulerNotifyEmailEnabled, "enabled": cfg.NotificationEnabled, "expiry_remind_days": cfg.NotificationExpiryRemindDays, "login_notify_telegram_template": cfg.LoginNotifyTelegramTemplate, "login_notify_email_subject_template": cfg.LoginNotifyEmailSubjectTemplate, "login_notify_email_body_template": cfg.LoginNotifyEmailBodyTemplate},
 		"Ticket":       {"enabled": cfg.TicketSystemEnabled, "types": cfg.TicketTypes, "user_open_limit": cfg.TicketUserOpenLimit, "global_open_limit": cfg.TicketGlobalOpenLimit, "image_max_size": cfg.TicketImageMaxSize, "image_max_count": cfg.TicketImageMaxCount, "image_retention_days": cfg.TicketImageRetentionDays, "notify_telegram_template": cfg.TicketNotifyTelegramTemplate},
 		"AuditLog": {

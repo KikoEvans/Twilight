@@ -102,7 +102,7 @@ func (a *App) runDueSchedulerJobs(ctx context.Context) {
 	}
 	ids := make([]string, 0, len(schedulerJobs))
 	for _, job := range schedulerJobs {
-		if !boolish(job["manual_only"]) && schedulerJobEnabledByConfig(a.cfg().SystemUpdateEnabled, job) {
+		if !boolish(job["manual_only"]) && schedulerJobEnabledByConfig(job) {
 			ids = append(ids, fmt.Sprint(job["id"]))
 		}
 	}
@@ -163,11 +163,9 @@ type schedulerTZEntry struct {
 	loc  *time.Location
 }
 
-func schedulerJobEnabledByConfig(systemUpdateEnabled bool, job map[string]any) bool {
-	if enabled, ok := job["enabled"].(bool); ok && !enabled {
-		if fmt.Sprint(job["id"]) != "system_auto_update" || !systemUpdateEnabled {
-			return false
-		}
+func schedulerJobEnabledByConfig(job map[string]any) bool {
+	if enabled, ok := job["enabled"].(bool); ok {
+		return enabled
 	}
 	return true
 }
@@ -492,19 +490,6 @@ func (a *App) schedulerDefaultTriggerSpec(jobID string) map[string]any {
 		return dailySpec(a.cfg().SchedulerCleanupNoEmbyTime, 3, 30)
 	case "cleanup_pending_emby_entitlements":
 		return dailySpec(a.cfg().SchedulerCleanupPendingEmbyTime, 3, 45)
-	case "system_auto_update":
-		switch strings.ToLower(strings.TrimSpace(a.cfg().SystemUpdateTriggerType)) {
-		case "daily", "cron_daily":
-			return dailySpec(a.cfg().SystemUpdateTime, 4, 0)
-		case "manual":
-			return map[string]any{"type": "manual"}
-		default:
-			hours := a.cfg().SystemUpdateIntervalHours
-			if hours <= 0 {
-				hours = 24
-			}
-			return map[string]any{"type": "interval", "seconds": hours * 3600}
-		}
 	case "cleanup_unlinked_emby":
 		// 删除远端账号的维护任务默认不自动执行（旧实现列表却显示 05:00 的下次时间）。
 		// 管理员在后台保存自定义排程即表示启用自动执行（仍默认仅扫描不删除）。

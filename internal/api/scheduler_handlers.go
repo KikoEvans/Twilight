@@ -23,7 +23,6 @@ var schedulerJobs = []map[string]any{
 	{"id": "cleanup_pending_emby_entitlements", "name": "清理未使用的 Emby 开通资格", "description": "收回发放超过指定天数仍未创建 Emby 的开通资格，保留 Web 账号。", "manual_only": false, "enabled": true, "runtime_params": []string{"enabled", "days", "dry_run"}},
 	{"id": "enforce_group_membership", "name": "Telegram 群成员校验", "description": "校验用户是否仍在要求的群组内，按配置处理退群（禁用/封禁/自动解禁）。群组层级错误或拟停用人数超过熔断阈值时整轮中止；支持仅预览。", "manual_only": false, "enabled": true, "runtime_params": []string{"dry_run", "auto_enable_rejoined", "breaker_percent", "breaker_max"}},
 	{"id": "check_telegram_bindings", "name": "Telegram 绑定检查", "description": "扫描重复或异常的 Telegram 绑定关系。", "manual_only": false, "enabled": true},
-	{"id": "system_auto_update", "name": "系统自动更新", "description": "从 Git 拉取更新并选择性重启服务。", "manual_only": false, "enabled": false},
 	{"id": "auto_backup_database", "name": "定期数据库备份", "description": "每天备份一次数据库，只保留最近 N 份自动备份（手动备份不受影响）。需在配置中开启或保存运行参数启用。", "manual_only": false, "enabled": true, "runtime_params": []string{"enabled", "keep"}},
 	{"id": "cleanup_unused_uploads", "name": "清理未使用上传文件", "description": "删除未被引用的过期间接上传文件。", "manual_only": false, "enabled": true},
 	{"id": "cleanup_audit_logs", "name": "审计日志自动清理", "description": "按保留天数/条数策略清理过期操作日志，可保留管理员记录。", "manual_only": false, "enabled": true},
@@ -85,9 +84,8 @@ func (a *App) handleSchedulerJobs(w http.ResponseWriter, r *http.Request, _ Para
 		item["last_run"] = nil
 		snapshot := overview.Runs[jobID]
 		running := activeJobIDs[jobID] || schedulerSnapshotRecentlyRunning(snapshot, now)
-		// 被配置关闭的任务（如未开启的 system_auto_update）永远不会自动入队，
-		// 不能再显示「下次运行时间」误导管理员。
-		enabledByConfig := a.cfg().SchedulerEnabled && schedulerJobEnabledByConfig(a.cfg().SystemUpdateEnabled, job)
+		// 被配置关闭的任务永远不会自动入队，不能再显示「下次运行时间」误导管理员。
+		enabledByConfig := a.cfg().SchedulerEnabled && schedulerJobEnabledByConfig(job)
 		if enabledByConfig && !running {
 			item["next_run_at"] = zeroNil(a.schedulerNextAutomaticRunAt(jobID, spec, now, snapshot))
 		} else {

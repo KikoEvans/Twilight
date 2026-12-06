@@ -92,6 +92,17 @@ func (a *App) handleBatchRenewUsers(w http.ResponseWriter, r *http.Request, _ Pa
 	// JSON 后端上原本会持 s.mu 做上百次多 MB marshal+fsync 把并发读写全卡住。
 	now := time.Now()
 	outcomes, batchErr := a.store().UpdateUsers(uids, func(u *store.User) error {
+		// 管理员续期与自助续期同一约束：必须已有真实 Emby 绑定（非 pending-only）。
+		if err := validateSelfServiceRenewalTarget(*u); err != nil {
+			return err
+		}
+		// 永久账号保持永久：addDaysToExpiry 会把永久哨兵的 base 退化成 now，
+		// 直接调用会把永久静默改成有限期。与单用户 handleAdminRenewUser 的
+		// max(now, ExpiredAt) 语义对齐——永久 + N 天仍是永久。
+		if expiryIsPermanent(u.ExpiredAt) {
+			renewExpiryAndReactivate(u, u.ExpiredAt)
+			return nil
+		}
 		// 与 self / admin renew 对齐：批量续期同样把被 check_expired 自禁
 		// 的账号一并解禁，避免 admin 在批量页看到"成功 200"但用户登录依旧
 		// 失败的灰色状态。
@@ -106,7 +117,12 @@ func (a *App) handleBatchRenewUsers(w http.ResponseWriter, r *http.Request, _ Pa
 		}
 	} else {
 		for _, uid := range uids {
-			addBatchOutcome(result, uid, outcomes[uid])
+			if err := outcomes[uid]; err != nil {
+				code, message := userMaintenanceFailureCode(err)
+				addBatchOutcomeWithCode(result, uid, code, fmt.Errorf("%s", message))
+				continue
+			}
+			addBatchOutcome(result, uid, nil)
 		}
 	}
 	result["days"] = days

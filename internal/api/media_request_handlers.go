@@ -147,10 +147,10 @@ func (a *App) handleCreateMediaRequest(w http.ResponseWriter, r *http.Request, _
 	if a.requireEmailVerified(w, p.User) {
 		return
 	}
-	if p.User.TelegramID == 0 {
-		failWithCode(w, http.StatusBadRequest, ErrMediaRequestTGRequired, "请先在个人设置中绑定 Telegram 账号后再进行求片")
-		return
-	}
+	// 历史实现要求申请人先绑定 Telegram（MEDIA_REQUEST_TG_REQUIRED），否则完全
+	// 不能求片。这条前置条件已移除：未绑定 Telegram 只是"收不到 Bot 通知"，
+	// 不应当剥夺求片能力。通知链路改为尽力而为，由 notifyMediaRequestSubmitted
+	// 显式跳过未绑定用户（telegram_unbound），不会向 telegram_id=0 发送。
 
 	payload := decodeMap(r)
 	title := truncateString(strings.TrimSpace(firstNonEmpty(stringValue(payload, "title"), stringValue(payload, "name"), "Unknown")), mediaRequestTitleMaxRunes)
@@ -222,6 +222,9 @@ func (a *App) handleCreateMediaRequest(w http.ResponseWriter, r *http.Request, _
 	a.audit(r, "create_media_request", "user", p.User.UID, map[string]any{
 		"request_id": req.ID, "require_key": req.RequireKey, "source": req.Source, "media_id": req.MediaID,
 	})
+	// 通知是副作用：未绑定 Telegram 时显式跳过（Debug 日志），已绑定时异步推送。
+	// 放在 created() 之前调用也不会影响响应，因为发送在独立 goroutine 内完成。
+	a.notifyMediaRequestSubmitted(req)
 	created(w, "media request submitted", mediaRequestUserDTO(req))
 }
 
