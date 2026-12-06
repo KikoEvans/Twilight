@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { GeistMono } from "geist/font/mono";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ThemeInit } from "@/components/theme-init";
+import { TitleSync } from "@/components/title-sync";
 import { BootstrapLoader } from "@/components/bootstrap-loader";
 import { TwoFactorRecoveryDisplay } from "@/components/two-factor-recovery";
 import { Toaster } from "@/components/ui/toaster";
@@ -102,6 +103,8 @@ export default function RootLayout({
         >
           <ConfirmDialogProvider>
             <ThemeInit />
+            {/* 运行时站点名同步到浏览器标签：generateMetadata 只能读构建期环境变量。 */}
+            <TitleSync />
             {children}
             <TwoFactorRecoveryDisplay />
             <Toaster />

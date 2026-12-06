@@ -32,7 +32,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { GithubProjectLink } from "@/components/github-project-link";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { api } from "@/lib/api";
 import { useCopy, type MessageKey } from "@/lib/copy";
@@ -191,7 +190,7 @@ export function Sidebar() {
     }, [loadProfileAvatar])
   );
 
-  const displaySiteName = systemInfo?.name || SITE_NAME;
+  const displaySiteName = systemInfo?.name?.trim() || SITE_NAME;
   const envIcon = process.env.NEXT_PUBLIC_AUTH_ICON_URL?.trim();
   const safeSystemIcon = useMemo(() => sanitizeImageUrl(envIcon), [envIcon]);
   const safeProfileAvatar = useMemo(() => sanitizeImageUrl(profileAvatar), [profileAvatar]);
@@ -333,8 +332,6 @@ export function Sidebar() {
         </nav>
 
         <div className="sidebar-footer">
-          <GithubProjectLink className="w-full" />
-
           <div className="profile-card">
             <Avatar className="h-10 w-10 border border-border/60">
               {safeProfileAvatar && <AvatarImage src={safeProfileAvatar} alt={user?.username} referrerPolicy="no-referrer" />}

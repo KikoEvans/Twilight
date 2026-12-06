@@ -137,6 +137,8 @@ export type ErrCode =
   | "SIGNIN_AUTO_RENEWAL_DISABLED"
   | "SIGNIN_INSUFFICIENT_POINTS"
   | "RENEW_REQUIRES_EMBY"
+  | "ADD_DAYS_INVALID"
+  | "USER_EXPIRY_PERMANENT"
   // === 数据库迁移 / 备份 ===
   | "DB_BACKUP_LIST_FAILED"
   | "DB_BACKUP_INVALID"
@@ -431,6 +433,8 @@ export const ErrCodes = {
   SigninAutoRenewalDisabled: "SIGNIN_AUTO_RENEWAL_DISABLED",
   SigninInsufficientPoints: "SIGNIN_INSUFFICIENT_POINTS",
   RenewRequiresEmby: "RENEW_REQUIRES_EMBY",
+  AddDaysInvalid: "ADD_DAYS_INVALID",
+  UserExpiryPermanent: "USER_EXPIRY_PERMANENT",
   // 数据库迁移 / 备份
   DBBackupListFailed: "DB_BACKUP_LIST_FAILED",
   DBBackupInvalid: "DB_BACKUP_INVALID",

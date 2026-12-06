@@ -18,6 +18,7 @@
     "test:responsive-firefox": "node scripts/test-responsive-firefox.cjs",
     "test:session-routing": "node --test scripts/test-session-routing.cjs",
     "test:no-queue-polling": "node --test scripts/test-no-queue-polling.cjs",
+    "test:batch-add-days": "node --test scripts/test-batch-add-days.cjs",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",

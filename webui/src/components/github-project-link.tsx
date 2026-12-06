@@ -5,7 +5,7 @@ import { GithubIcon } from "@/components/icons/github-icon";
 import { cn } from "@/lib/utils";
 import { useCopy } from "@/lib/copy";
 
-export const GITHUB_PROJECT_URL = "https://github.com/Prejudice-Studio/Twilight";
+export const GITHUB_PROJECT_URL = "https://github.com/KikoEvans/Twilight";
 
 interface GithubProjectLinkProps {
   className?: string;

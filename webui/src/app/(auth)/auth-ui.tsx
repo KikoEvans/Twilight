@@ -4,6 +4,7 @@ import Image from "next/image";
 import { cn } from "@/lib/utils";
 import { SITE_NAME } from "@/lib/site-config";
 import { sanitizeImageUrl } from "@/lib/safe-url";
+import { useSystemStore } from "@/store/system";
 
 // 认证页主操作按钮统一风格：中性深/浅底（非品牌紫），与重写后的右侧面板
 // 视觉一致。次要操作仍用 <Button variant="outline" /> 等既有变体。
@@ -22,8 +23,11 @@ function authIconUrl(icon?: string | null): string | undefined {
 }
 
 // AuthBrand 渲染站点图标 + 名称，作为右侧面板顶部的统一品牌头。
+// 名称来自运行时 `system/info.name`（后台 Global.server_name）；认证页布局会在
+// 挂载后拉取系统信息，因此管理员改完服务器名再回到登录页即可看到新名称。
 export function AuthBrand({ subtitle }: { subtitle?: string }) {
-  const name = SITE_NAME;
+  const runtimeName = useSystemStore((state) => state.info?.name);
+  const name = runtimeName?.trim() || SITE_NAME;
   const icon = authIconUrl(envIcon);
 
   return (

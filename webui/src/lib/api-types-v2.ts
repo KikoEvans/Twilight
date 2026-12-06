@@ -360,6 +360,41 @@ export interface V2DeleteUserResponse {
 }
 
 /**
+ * V2 管理员“添加天数”请求：在 max(now, 到期时间) 上叠加 N 个自然日。
+ * days 必须是 1-36500 的整数（后端对小数返回 ADD_DAYS_INVALID）。
+ */
+export interface V2AddUserDaysRequest {
+  days: number;
+}
+
+/**
+ * V2 批量“添加天数”的逐条失败项。
+ *
+ * 与后端 `internal/api/batch_operations_service.go` 的 `batchFailure` 对齐：
+ * `{uid, code, message}` —— 失败原因在 `message`，不是 `error`。
+ */
+export interface V2BatchAddDaysFailure {
+  uid: number;
+  code?: string;
+  message: string;
+}
+
+/**
+ * V2 批量“添加天数”响应。
+ *
+ * 与后端 `batchOperationResult` 的真实形状对齐：
+ * `{success: number[]; failed: {uid, code?, message}[]; selected_all?; metadata?}`。
+ * 注意 `success` / `failed` 是**数组**（成功 UID 列表 / 失败明细），不是计数；
+ * 计数请用 `.length`。
+ */
+export interface V2BatchAddDaysResponse {
+  success: number[];
+  failed: V2BatchAddDaysFailure[];
+  selected_all?: boolean;
+  metadata?: Record<string, unknown>;
+}
+
+/**
  * V2 用户强制解绑请求
  */
 export interface V2ForceUnbindRequest {

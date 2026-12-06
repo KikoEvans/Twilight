@@ -18,6 +18,8 @@ import {
   Wifi,
   WifiOff,
   Activity,
+  Power,
+  PowerOff,
 } from "lucide-react";
 import AdminDeviceAuditPanel from "@/components/admin/emby-device-audit-panel";
 import EmbyActivityLogs from "@/components/admin/emby-activity-logs";
@@ -35,6 +37,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useAsyncResource } from "@/hooks/use-async-resource";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useCopy } from "@/lib/copy";
 import { api } from "@/lib/api";
 import {
@@ -153,6 +156,7 @@ export default function AdminEmbyPage() {
     isLoading: isLoadingUsers,
     error: userLoadError,
     execute: reloadEmbyUsers,
+    setData: setEmbyData,
   } = useAsyncResource(loadEmbyUsers, { immediate: false });
 
   useEffect(() => {
@@ -175,6 +179,9 @@ export default function AdminEmbyPage() {
   // Action loading states
   const [busyAction, setBusyAction] = useState<"sync" | "import" | "delete-unlinked" | "cleanup" | "reset" | null>(null);
   const mutationBusy = busyAction !== null;
+  const { confirm } = useConfirm();
+  /** 行内启停 Emby 账号时正在处理的那一行（emby_id）。 */
+  const [togglingEmbyId, setTogglingEmbyId] = useState<string | null>(null);
 
   // Confirm dialog
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
@@ -215,6 +222,55 @@ export default function AdminEmbyPage() {
       toast({ title: t("adminEmby.loadError"), description: err.message, variant: "destructive" });
     }
   }, [usersRequested, reloadEmbyUsers, toast, t]);
+
+  /**
+   * 按 Emby 用户 ID 启用/停用远端账号。
+   *
+   * 未关联本地用户（unlinked）的账号也走同一入口：前台解绑会先停用远端账号再清空本地
+   * EmbyID，这类账号只会在 Emby 里留下一个被禁用的对象，必须从这里恢复。
+   * 成功后只更新受影响行，不整页重载。
+   */
+  const handleToggleEmbyUser = useCallback(async (eu: EmbyUserItem, enable: boolean) => {
+    if (togglingEmbyId) return;
+    if (!enable) {
+      const accepted = await confirm({
+        title: t("adminEmby.disableConfirmTitle"),
+        description: t("adminEmby.disableConfirmDescription", { name: eu.emby_name }),
+        tone: "warning",
+        confirmLabel: t("adminEmby.disableUser"),
+      });
+      if (!accepted) return;
+    }
+    setTogglingEmbyId(eu.emby_id);
+    try {
+      const res = await api.setEmbyUserEnabledByIdV2(eu.emby_id, enable);
+      if (!res.success || !res.data) {
+        throw new Error(res.message || t("adminEmby.toggleFailed"));
+      }
+      // 后端写后会回读远端；以回读值为准，避免"界面成功但 Emby 未落地"。
+      const nextDisabled = res.data.is_disabled ?? !enable;
+      setEmbyData((current) => current
+        ? {
+            ...current,
+            emby_users: current.emby_users.map((row) =>
+              row.emby_id === eu.emby_id ? { ...row, is_disabled: nextDisabled } : row),
+          }
+        : current);
+      toast({
+        title: enable ? t("adminEmby.enableSuccess") : t("adminEmby.disableSuccess"),
+        description: eu.emby_name,
+        variant: "success",
+      });
+    } catch (err) {
+      toast({
+        title: t("adminEmby.toggleFailed"),
+        description: err instanceof Error ? err.message : t("common.networkError"),
+        variant: "destructive",
+      });
+    } finally {
+      setTogglingEmbyId(null);
+    }
+  }, [confirm, setEmbyData, t, toast, togglingEmbyId]);
 
   // Sync all
   const handleSync = useCallback(async () => {
@@ -618,6 +674,7 @@ export default function AdminEmbyPage() {
                           <th className="text-left p-3 font-medium">{t("adminEmby.thAttr")}</th>
                           <th className="text-left p-3 font-medium">{t("adminEmby.thLocalUser")}</th>
                           <th className="text-left p-3 font-medium">{t("adminEmby.thStatus")}</th>
+                          <th className="text-right p-3 font-medium">{t("adminEmby.thActions")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y">
@@ -657,11 +714,42 @@ export default function AdminEmbyPage() {
                               )}
                             </td>
                             <td className="p-3">{syncStatusBadge(eu.sync_status)}</td>
+                            <td className="p-3 text-right">
+                              {eu.is_disabled ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 gap-1"
+                                  aria-label={t("adminEmby.enableUserAria", { name: eu.emby_name })}
+                                  disabled={togglingEmbyId !== null}
+                                  onClick={() => void handleToggleEmbyUser(eu, true)}
+                                >
+                                  {togglingEmbyId === eu.emby_id
+                                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    : <Power className="h-3.5 w-3.5" />}
+                                  {t("adminEmby.enableUser")}
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-8 gap-1 text-destructive hover:text-destructive"
+                                  aria-label={t("adminEmby.disableUserAria", { name: eu.emby_name })}
+                                  disabled={togglingEmbyId !== null}
+                                  onClick={() => void handleToggleEmbyUser(eu, false)}
+                                >
+                                  {togglingEmbyId === eu.emby_id
+                                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    : <PowerOff className="h-3.5 w-3.5" />}
+                                  {t("adminEmby.disableUser")}
+                                </Button>
+                              )}
+                            </td>
                           </tr>
                         ))}
                         {embyData.total === 0 && (
                           <tr>
-                            <td colSpan={4} className="p-6 text-center text-muted-foreground">
+                            <td colSpan={5} className="p-6 text-center text-muted-foreground">
                               {t("adminEmby.noFilterMatch")}
                             </td>
                           </tr>

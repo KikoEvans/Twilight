@@ -134,6 +134,7 @@ import type {
   V2AdminTicketDetailResponse,
   V2TicketReply,
   V2TicketReplyResponse,
+  V2BatchAddDaysResponse,
 } from "./api-types-v2";
 import { confirmPhrases } from "./confirm-phrases";
 import { API_BASE, ApiError, apiRequest, apiRequestForm, DEFAULT_API_VERSION, type ApiRequestExtraOptions } from "./api-request";
@@ -1296,6 +1297,37 @@ class ApiClient {
     });
   }
 
+  /**
+   * 管理员“添加天数”：在 max(now, ExpiredAt) 上叠加 N 个自然日（与续期同一叠加语义，
+   * 但独立入口便于 UI 区分）。约束与续期一致：必须已绑定 Emby；永久账号返回
+   * USER_EXPIRY_PERMANENT；days 必须是 1-36500 的整数（小数会被后端拒绝）。
+   */
+  async adminAddDays(uid: number, days: number) {
+    return this.request<UserInfo>(`/admin/users/${uid}/add-days`, {
+      method: "POST",
+      body: JSON.stringify({ days }),
+    }, { apiVersion: "v2" });
+  }
+
+  /**
+   * 批量“添加天数”。未绑定 Emby / 永久账号会逐条进入 errors（带 code），
+   * 不会静默跳过；确认短语必须与后端 confirmBatchAddDays 一致。
+   */
+  async batchAddDays(selection: number[] | BatchUserSelection, days: number) {
+    return this.request<V2BatchAddDaysResponse>(
+      "/admin/users/batch/add-days",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...this.batchUserSelectionBody(selection),
+          days,
+          confirm: confirmPhrases.batchAddDays,
+        }),
+      },
+      { apiVersion: "v2", timeoutMs: 600_000 },
+    );
+  }
+
   // 单独启停用户的 Emby 账号，不改动 Web 账号状态（与「禁用 Web 顺带关停 Emby」相对）。
   // reason 仅在禁用方向有意义，后端记入操作审计日志。
   async setUserEmbyEnabled(uid: number, enable: boolean, reason?: string) {
@@ -1751,50 +1783,6 @@ class ApiClient {
     });
   }
 
-  async updateFromGit(payload: {
-    repo_url: string;
-    branch?: string;
-    restart_services?: boolean;
-    dry_run?: boolean;
-    allow_dirty?: boolean;
-  }) {
-    return this.request<{
-      repo_url: string;
-      branch: string;
-      dry_run?: boolean;
-      updated?: boolean;
-      restart_scheduled?: boolean;
-      restart_available?: boolean;
-      services?: string[];
-      before?: {
-        branch: string;
-        commit: string;
-        remote_url: string;
-        dirty: boolean;
-        dirty_count: number;
-        dirty_files: string[];
-      };
-      after?: {
-        branch: string;
-        commit: string;
-        remote_url: string;
-        dirty: boolean;
-        dirty_count: number;
-        dirty_files: string[];
-      };
-      results: Array<{
-        command: string;
-        returncode: number;
-        stdout: string;
-        stderr: string;
-        duration_ms: number;
-      }>;
-    }>("/admin/system/update", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  }
-
   async getAllApis() {
     return this.request<{ apis: Array<{ method: string; path: string; endpoint: string; full_path: string }>; total: number }>("/admin/docs/routes");
   }
@@ -1946,7 +1934,14 @@ class ApiClient {
   }
 
   async setEmbyUserEnabledByIdV2(embyId: string, enable: boolean) {
-    return this.request<{ emby_user_id: string; emby_enabled: boolean }>(
+    return this.request<{
+      emby_user_id: string;
+      emby_enabled: boolean;
+      /** 远端回读值（Go 侧写后校验），用于就地更新表格行而不是整页重载。 */
+      is_disabled?: boolean;
+      linked?: boolean;
+      sync_status?: string;
+    }>(
       `/admin/emby/users/${encodeURIComponent(embyId)}/${enable ? "enable" : "disable"}`,
       { method: "POST" },
       { apiVersion: "v2" },

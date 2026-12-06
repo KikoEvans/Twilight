@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   Settings,
   Save,
@@ -27,13 +28,11 @@ import {
   Bell,
   Info,
   CircleDot,
-  GitPullRequest,
   Database,
   Archive,
   Trash2,
 } from "lucide-react";
-import { GithubIcon } from "@/components/icons/github-icon";
-import { GithubProjectLink } from "@/components/github-project-link";
+import { GITHUB_PROJECT_URL } from "@/components/github-project-link";
 import {
   Card,
   CardContent,
@@ -1092,11 +1091,16 @@ export default function AdminConfigPage() {
   );
   const [activeSection, setActiveSection] = useState("");
   const [showSaveDialog, setShowSaveDialog] = useState(false);
-  const [updateRepoUrl, setUpdateRepoUrl] = useState("https://github.com/Prejudice-Studio/Twilight.git");
-  const [updateBranch, setUpdateBranch] = useState("main");
-  const [updateRestartServices, setUpdateRestartServices] = useState(true);
-  const [isUpdating, setIsUpdating] = useState(false);
-  const [updateOutput, setUpdateOutput] = useState<string[]>([]);
+  /**
+   * 底部“已修改”浮条必须真正固定在视口底部。页面内容在 `.section-surface` 里，
+   * 而该元素带 `backdrop-filter`，会为 `position: fixed` 的后代建立包含块，
+   * 于是浮条被固定到整页内容底部（用户必须滚到底才能看到）。挂到 document.body
+   * 的 portal 不受任何祖先包含块影响；SSR 阶段不渲染，避免 document 未定义。
+   */
+  const [portalReady, setPortalReady] = useState(false);
+  useEffect(() => {
+    setPortalReady(true);
+  }, []);
   const [configBackups, setConfigBackups] = useState<ConfigBackup[]>([]);
   const [isLoadingConfigBackups, setIsLoadingConfigBackups] = useState(false);
   const [isConfigBackupBusy, setIsConfigBackupBusy] = useState(false);
@@ -1162,7 +1166,6 @@ export default function AdminConfigPage() {
     }
     return changes;
   }, [schema, editedValues, originalValues]);
-
 
   // 搜索匹配
   const matchedFieldsBySection = useMemo(() => {
@@ -1647,60 +1650,6 @@ export default function AdminConfigPage() {
     }
   };
 
-  const handleGitUpdate = async (dryRun = false) => {
-    setIsUpdating(true);
-    setUpdateOutput([]);
-    try {
-      const res = await api.updateFromGit({
-        repo_url: updateRepoUrl.trim(),
-        branch: updateBranch.trim() || "main",
-        restart_services: updateRestartServices,
-        dry_run: dryRun,
-      });
-      if (res.success) {
-        const before = res.data?.before;
-        const after = res.data?.after;
-        const summary = [
-          `mode=${dryRun ? "preflight" : "update"}`,
-          before ? `before=${before.branch}@${before.commit.slice(0, 12)} dirty=${before.dirty_count}` : "",
-          after ? `after=${after.branch}@${after.commit.slice(0, 12)} dirty=${after.dirty_count}` : "",
-          res.data?.repo_url ? `repo=${res.data.repo_url}` : "",
-        ].filter(Boolean);
-        const logs = (res.data?.results || []).map((item) => {
-          const output = [item.stdout, item.stderr].filter(Boolean).join("\n").trim();
-          return `$ ${item.command}\nexit=${item.returncode} duration=${item.duration_ms}ms${output ? `\n${output}` : ""}`;
-        });
-        setUpdateOutput([...summary, ...logs]);
-        toast({
-          title: dryRun ? t("adminConfig.preflightPassedTitle") : t("adminConfig.updateCompleteTitle"),
-          description: res.message || t("adminConfig.updateCompleteDescription"),
-          variant: "success",
-        });
-      } else {
-        const dirty = res.data?.before?.dirty_files?.length
-          ? [`dirty files (${res.data.before.dirty_count}):`, ...res.data.before.dirty_files]
-          : [];
-        setUpdateOutput([
-          ...dirty,
-          ...(res.data?.results || []).map((item) => `$ ${item.command}\n${item.stderr || item.stdout}`),
-        ]);
-        toast({
-          title: t("adminConfig.updateFailedTitle"),
-          description: res.message || t("adminConfig.checkCommandOutput"),
-          variant: "destructive",
-        });
-      }
-    } catch (error: any) {
-      toast({
-        title: t("adminConfig.updateFailedTitle"),
-        description: error.message || t("common.checkNetwork"),
-        variant: "destructive",
-      });
-    } finally {
-      setIsUpdating(false);
-    }
-  };
-
   if (schemaError && tomlError) {
     return (
       <PageError
@@ -1712,7 +1661,7 @@ export default function AdminConfigPage() {
 
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="space-y-6">
+      <div className={`space-y-6${portalReady && hasSchemaChanges && !isSavingSchema ? " pb-32" : ""}`}>
         <div>
           <h1 className="text-3xl font-bold">{t("adminConfig.pageTitle")}</h1>
           <p className="text-muted-foreground">
@@ -1722,7 +1671,7 @@ export default function AdminConfigPage() {
 
         <Tabs className="min-w-0" value={activeTab} onValueChange={handleTabChange}>
           <div className="min-w-0 pb-1">
-            <TabsList className="stable-tabs grid h-auto w-full grid-cols-2 gap-1 sm:inline-flex sm:h-10 sm:w-auto sm:grid-cols-none">
+            <TabsList className="stable-tabs grid h-auto w-full grid-cols-3 gap-1 sm:inline-flex sm:h-10 sm:w-auto sm:grid-cols-none">
               <TabsTrigger value="visual" className="min-w-0 gap-1.5 px-2 sm:px-4">
                 <SlidersHorizontal className="h-4 w-4" />
                 {t("adminConfig.tabVisual")}
@@ -1734,10 +1683,6 @@ export default function AdminConfigPage() {
               <TabsTrigger value="config-backups" className="min-w-0 gap-1.5 px-2 sm:px-4">
                 <Archive className="h-4 w-4" />
                 {t("adminConfig.tabBackups")}
-              </TabsTrigger>
-              <TabsTrigger value="update" className="min-w-0 gap-1.5 px-2 sm:px-4">
-                <GitPullRequest className="h-4 w-4" />
-                {t("adminConfig.tabUpdate")}
               </TabsTrigger>
             </TabsList>
           </div>
@@ -2030,33 +1975,38 @@ export default function AdminConfigPage() {
               </div>
             </div>
 
-            {/* 底部浮动保存栏 */}
-            {hasSchemaChanges && !isSavingSchema && (
-              <div className="config-save-bar fixed inset-x-3 z-50 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2">
-                  <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl border bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur sm:flex-nowrap sm:gap-3 sm:rounded-full sm:px-5">
-                    <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
-                    <span className="min-w-0 text-sm">
-                      {t("adminConfig.floatingChanged", { count: totalChangedCount })}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleResetAll}
-                      className="h-7 text-xs"
-                    >
-                      {t("common.reset")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={() => setShowSaveDialog(true)}
-                      className="h-7 text-xs"
-                    >
-                      <Save className="mr-1 h-3 w-3" />
-                      {t("common.save")}
-                    </Button>
-                  </div>
-              </div>
-            )}
+            {/* 底部浮动保存栏：portal 到 body。页面内容所在的 .section-surface 带
+                backdrop-filter，会为 position:fixed 的后代建立包含块，导致浮条被
+                钉在整页内容底部；portal 出去后才是真正的视口固定。 */}
+            {portalReady && hasSchemaChanges && !isSavingSchema
+              ? createPortal(
+                  <div className="config-save-bar fixed inset-x-3 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 max-w-[calc(100vw-1.5rem)] sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2">
+                    <div className="flex max-w-full flex-wrap items-center justify-center gap-2 rounded-2xl border bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur sm:flex-nowrap sm:gap-3 sm:rounded-full sm:px-5">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                      <span className="min-w-0 break-words text-sm">
+                        {t("adminConfig.floatingChanged", { count: totalChangedCount })}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleResetAll}
+                        className="h-7 shrink-0 text-xs"
+                      >
+                        {t("common.reset")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => setShowSaveDialog(true)}
+                        className="h-7 shrink-0 text-xs"
+                      >
+                        <Save className="mr-1 h-3 w-3" />
+                        {t("common.save")}
+                      </Button>
+                    </div>
+                  </div>,
+                  document.body,
+                )
+              : null}
           </TabsContent>
 
           {/* ==================== 源文件编辑 ==================== */}
@@ -2216,78 +2166,31 @@ export default function AdminConfigPage() {
             </div>
           </TabsContent>
 
-          <TabsContent value="update" className="mt-4">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <GithubIcon className="h-5 w-5" />
-                  {t("adminConfig.gitUpdateTitle")}
-                </CardTitle>
-                <CardDescription>
-                  {t("adminConfig.gitUpdateDescription")}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-5">
-                <Alert>
-                  <AlertTriangle className="h-4 w-4" />
-                  <AlertTitle>{t("adminConfig.productionOperationTitle")}</AlertTitle>
-                  <AlertDescription>
-                    {t("adminConfig.productionOperationDescription")}
-                  </AlertDescription>
-                </Alert>
-
-                <div className="grid gap-4 md:grid-cols-[1fr_180px]">
-                  <div className="space-y-2">
-                    <Label htmlFor="update-repo-url">{t("adminConfig.repoUrlLabel")}</Label>
-                    <Input
-                      id="update-repo-url"
-                      value={updateRepoUrl}
-                      onChange={(e) => setUpdateRepoUrl(e.target.value)}
-                      placeholder="https://github.com/Prejudice-Studio/Twilight.git"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="update-branch">{t("adminConfig.branchLabel")}</Label>
-                    <Input
-                      id="update-branch"
-                      value={updateBranch}
-                      onChange={(e) => setUpdateBranch(e.target.value)}
-                      placeholder="main"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="flex items-center justify-between rounded-lg border p-3">
-                    <span>
-                      <span className="block text-sm font-medium">{t("adminConfig.autoRestartServices")}</span>
-                      <span className="text-xs text-muted-foreground">{t("adminConfig.autoRestartDescription")}</span>
-                    </span>
-                    <Switch checked={updateRestartServices} onCheckedChange={setUpdateRestartServices} />
-                  </label>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" onClick={() => void handleGitUpdate(true)} disabled={isUpdating || !updateRepoUrl.trim()}>
-                    {isUpdating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Shield className="mr-2 h-4 w-4" />}
-                    {t("adminConfig.safePreflight")}
-                  </Button>
-                  <Button onClick={() => void handleGitUpdate(false)} disabled={isUpdating || !updateRepoUrl.trim()}>
-                    {isUpdating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <GitPullRequest className="mr-2 h-4 w-4" />}
-                    {t("adminConfig.pullAndUpdate")}
-                  </Button>
-                  <GithubProjectLink compact className="w-full sm:w-auto" />
-                </div>
-
-                {updateOutput.length > 0 && (
-                  <pre className="custom-scrollbar max-h-96 overflow-auto overscroll-contain rounded-lg border bg-muted/50 p-4 text-xs whitespace-pre-wrap">
-                    {updateOutput.join("\n\n")}
-                  </pre>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
         </Tabs>
+
+        {/* 关于与许可：AGPL-3.0 要求向网络用户提供“正在运行版本”的源码入口。
+            这里保留一个不显眼的入口，不再占用侧栏等主要导航位置。 */}
+        <Card className="border-border/60">
+          <CardContent className="flex flex-col gap-3 p-4 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <p className="font-medium text-foreground">{t("adminConfig.aboutTitle")}</p>
+              <p className="break-words leading-relaxed">{t("adminConfig.aboutDescription")}</p>
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <a
+                href={GITHUB_PROJECT_URL}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t("adminConfig.aboutSourceLabel")}
+                className="min-w-0 truncate underline underline-offset-2 hover:text-foreground"
+              >
+                {t("adminConfig.aboutSource")}
+              </a>
+              <span aria-hidden="true">·</span>
+              <span className="min-w-0 truncate">{t("adminConfig.aboutLicense")}</span>
+            </div>
+          </CardContent>
+        </Card>
 
         <Dialog open={showConfigBackupView} onOpenChange={setShowConfigBackupView}>
           <DialogContent className="max-h-[85dvh] max-w-3xl overflow-hidden p-0">

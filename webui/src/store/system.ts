@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, type SystemInfo } from "@/lib/api";
+import { clearApiRequestCaches } from "@/lib/api-request";
 
 /**
  * fetchInfo 不再静默吞错，
@@ -57,12 +58,20 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   inflight: null,
   invalidate: () => {
     set({ loaded: false, fetchedAt: 0 });
+    // getSystemInfo 是 credentials:"omit" 的公开读，会进入共享短读缓存（3s TTL）。
+    // 主动失效时必须把它一起清掉，否则紧接着的 fetchInfo 可能仍命中旧快照，
+    // 表现为“保存了服务器名但侧栏/标题还是旧名字”。
+    clearApiRequestCaches();
   },
   fetchInfo: async (force = false) => {
     const { loaded, fetchedAt, inflight } = get();
     const fresh = loaded && Date.now() - fetchedAt < SYSTEM_INFO_TTL_MS;
     if (fresh && !force) {
       return { success: true };
+    }
+    // 显式强制刷新（配置保存后）：先丢掉共享短读缓存再发请求，保证一定走网络。
+    if (force) {
+      clearApiRequestCaches();
     }
     // force=true 仍然要让出给已经在飞的请求 —— 重复 force 调用是 admin
     // 在配置页连点保存按钮时常见的边界，复用同一次拉取避免雪崩。

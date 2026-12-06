@@ -3,6 +3,7 @@ export const confirmPhrases = {
   batchDisableUsers: "BATCH_DISABLE_USERS",
   batchDeleteUsers: "BATCH_DELETE_USERS",
   batchRenewUsers: "BATCH_RENEW_USERS",
+  batchAddDays: "BATCH_ADD_DAYS",
   batchLockEmbyUnbind: "BATCH_LOCK_EMBY_UNBIND",
   batchClearEmbyGrant: "BATCH_CLEAR_EMBY_GRANT",
   batchEmbyEnable: "BATCH_EMBY_ENABLE",

@@ -26,6 +26,7 @@ import {
   MonitorX,
   RefreshCcw,
   BookOpen,
+  CalendarPlus,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -65,7 +66,13 @@ import { api, type UserInfo } from "@/lib/api";
 import { ApiError } from "@/lib/api-request";
 import { translate, useCopy } from "@/lib/copy";
 import { ErrCodes } from "@/lib/errcode";
-import { formatDate, readStoredPerPage, storePerPage } from "@/lib/utils";
+import { formatDate, isPermanentDateValue, readStoredPerPage, storePerPage } from "@/lib/utils";
+import { friendlyError } from "@/lib/validators";
+import {
+  BATCH_ADD_DAYS_MAX_USERS,
+  batchAddDaysScopeError,
+  summarizeBatchAddDays,
+} from "@/lib/batch-add-days";
 
 const USERS_PER_PAGE_OPTIONS = [20, 50, 100];
 const USERS_PER_PAGE_STORAGE_KEY = "twilight.admin.users.perPage";
@@ -153,6 +160,14 @@ export default function AdminUsersPage() {
   const [renewMode, setRenewMode] = useState<"renew" | "cancelPermanent" | "setExact">("renew");
   const [selectedUser, setSelectedUser] = useState<UserInfo | null>(null);
   const [isActionLoading, setIsActionLoading] = useState(false);
+
+  // 添加天数（叠加式续期）弹窗：单用户 + 批量
+  const [addDaysOpen, setAddDaysOpen] = useState(false);
+  const [addDaysTarget, setAddDaysTarget] = useState<UserInfo | null>(null);
+  const [addDaysValue, setAddDaysValue] = useState("30");
+  const [addDaysLoading, setAddDaysLoading] = useState(false);
+  const [batchAddDaysOpen, setBatchAddDaysOpen] = useState(false);
+  const [batchAddDaysValue, setBatchAddDaysValue] = useState("30");
 
   // 邮箱验证管理弹窗（强制绑定 / 置验证状态）
   const { info: systemInfo, fetchInfo } = useSystemStore();
@@ -662,6 +677,169 @@ export default function AdminUsersPage() {
       toast({ title: translate("adminUsers.copyText.source_015"), description: error.message, variant: "destructive" });
     } finally {
       setIsActionLoading(false);
+    }
+  };
+
+  // 续期 / 添加天数与后端同口径：emby_bound && !pending_emby。EmbyDisabled 只是
+  // Emby 侧镜像，不代表 Web 状态，不参与这里；Web 禁用看 active。
+  const renewalBlockedReason = (user: UserInfo): string =>
+    user.pending_emby
+      ? t("adminUsers.renewPendingEmby")
+      : !user.emby_bound
+        ? t("adminUsers.renewRequiresEmby")
+        : "";
+  const addDaysBlockedReason = (user: UserInfo): string =>
+    isPermanentDateValue(user.expired_at)
+      ? t("adminUsers.addDaysPermanentBlocked")
+      : renewalBlockedReason(user);
+
+  /** 添加天数失败原因：优先用本地化文案（按 errcode 常量分流），否则回退后端消息。 */
+  const addDaysErrorDescription = (code: string | undefined, fallback?: string): string => {
+    if (code === ErrCodes.AddDaysInvalid) return t("adminUsers.addDaysInvalid");
+    if (code === ErrCodes.UserExpiryPermanent) return t("adminUsers.addDaysPermanentBlocked");
+    if (code === ErrCodes.RenewRequiresEmby) return t("adminUsers.renewRequiresEmby");
+    return friendlyError(code, fallback);
+  };
+
+  /**
+   * 批量添加天数的准入原因（空串=允许）。
+   *
+   * 后端 requireBatchPayload 只认显式 uids（非空且 ≤200），不解析 select_all，
+   * 所以全选 / Emby 虚拟范围必须在前端拦下，否则请求必然 400。
+   */
+  const batchAddDaysBlockedReason = (): string => {
+    const code = batchAddDaysScopeError(selectionScope, selectedCount);
+    if (code === "virtual_scope") return t("adminUsers.batchAddDaysScopeBlocked");
+    if (code === "too_many") {
+      return t("adminUsers.batchAddDaysTooMany", { count: selectedCount, limit: BATCH_ADD_DAYS_MAX_USERS });
+    }
+    return "";
+  };
+
+  const openBatchAddDays = () => {
+    const blocked = batchAddDaysBlockedReason();
+    if (blocked) {
+      toast({ title: blocked, variant: "destructive" });
+      return;
+    }
+    setBatchAddDaysValue("30");
+    setBatchAddDaysOpen(true);
+  };
+
+  /** 把单用户写接口返回的最新用户写回列表（并按需刷新选中的弹窗目标），不做整页重载。 */
+  const applyUpdatedUser = (updated: UserInfo) => {
+    setUsers((current) => current.map((row) => (row.uid === updated.uid ? updated : row)));
+    setSelectedUser((current) => (current && current.uid === updated.uid ? updated : current));
+    invalidateUsersCache();
+  };
+
+  const openAddDays = (user: UserInfo) => {
+    const blocked = addDaysBlockedReason(user);
+    if (blocked) {
+      toast({ title: blocked, variant: "destructive" });
+      return;
+    }
+    setAddDaysTarget(user);
+    setAddDaysValue("30");
+    setAddDaysOpen(true);
+  };
+
+  const parseAddDaysValue = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 36500) return null;
+    return parsed;
+  };
+
+  const handleAddDays = async () => {
+    if (!addDaysTarget) return;
+    const days = parseAddDaysValue(addDaysValue);
+    if (days === null) {
+      toast({ title: t("adminUsers.addDaysInvalid"), variant: "destructive" });
+      return;
+    }
+    setAddDaysLoading(true);
+    try {
+      const res = await api.adminAddDays(addDaysTarget.uid, days);
+      if (res.success && res.data) {
+        applyUpdatedUser(res.data);
+        setAddDaysOpen(false);
+        toast({
+          title: t("adminUsers.addDaysSuccess"),
+          description: t("adminUsers.addDaysSuccessDesc", { days, username: addDaysTarget.username }),
+          variant: "success",
+        });
+      } else {
+        toast({
+          title: t("adminUsers.addDaysFailed"),
+          description: addDaysErrorDescription(res.error_code, res.message),
+          variant: "destructive",
+        });
+      }
+    } catch (error: any) {
+      toast({
+        title: t("adminUsers.addDaysFailed"),
+        description: addDaysErrorDescription(error?.errorCode, error?.message),
+        variant: "destructive",
+      });
+    } finally {
+      setAddDaysLoading(false);
+    }
+  };
+
+  const handleBatchAddDays = async () => {
+    if (selectedCount === 0) return;
+    const blocked = batchAddDaysBlockedReason();
+    if (blocked) {
+      toast({ title: blocked, variant: "destructive" });
+      return;
+    }
+    const days = parseAddDaysValue(batchAddDaysValue);
+    if (days === null) {
+      toast({ title: t("adminUsers.addDaysInvalid"), variant: "destructive" });
+      return;
+    }
+    setBatchUserLoading(true);
+    try {
+      const res = await api.batchAddDays(selectedBatchTarget(), days);
+      if (res.success && res.data) {
+        setBatchAddDaysOpen(false);
+        // 后端返回 {success: number[], failed: {uid, code, message}[]}：计数直接用 length，
+        // variant 也只看 failed.length（不能用数组真值，空数组也是 truthy）。
+        const successCount = res.data.success.length;
+        const failedCount = res.data.failed.length;
+        toast({
+          title: t("adminUsers.addDaysSuccess"),
+          description: t("adminUsers.batchAddDaysSummary", {
+            success: successCount,
+            failed: failedCount,
+          }),
+          variant: failedCount > 0 ? "default" : "success",
+        });
+        // 逐条失败原因必须可见：未绑定 Emby / 永久账号不会被静默跳过。
+        if (failedCount > 0) {
+          toast({
+            title: t("adminUsers.batchAddDaysErrorsTitle"),
+            description: summarizeBatchAddDays(res.data).failures
+              .slice(0, 5)
+              .map((item) => `UID ${item.uid}: ${addDaysErrorDescription(item.code, item.message)}`)
+              .join("\n"),
+            variant: "destructive",
+          });
+        }
+        await refreshAfterBatch();
+      } else {
+        toast({ title: t("adminUsers.addDaysFailed"), description: addDaysErrorDescription(res.error_code, res.message), variant: "destructive" });
+      }
+    } catch (error: any) {
+      toast({
+        title: t("adminUsers.addDaysFailed"),
+        description: addDaysErrorDescription(error?.errorCode, error?.message),
+        variant: "destructive",
+      });
+    } finally {
+      setBatchUserLoading(false);
     }
   };
 
@@ -1849,6 +2027,26 @@ export default function AdminUsersPage() {
 
   const getRoleBadge = (role: number) => renderRoleBadge(role, t);
 
+  /**
+   * 到期列渲染：已绑定/未绑定 Emby 走同一字段（expired_at）、同一时区与格式
+   * （renderExpireCell → formatDate），不再按绑定状态切换算法。
+   *
+   * 唯一例外是 PendingEmby：后端在 Emby 开通前按 pending entitlement 模型保留
+   * 永久哨兵（expired_at = -1），直接显示“永久”会让管理员误判；这里显式改成
+   * “待开通 N 天（开通后起算）”。
+   */
+  const renderExpireCellFor = (user: UserInfo) => {
+    if (user.pending_emby) {
+      const days = user.pending_emby_days ?? 0;
+      return (
+        <Badge variant="outline" className="w-fit text-[10px]">
+          {days > 0 ? t("adminUsers.expirePendingEmby", { days }) : t("adminUsers.expirePendingEmbyNoDays")}
+        </Badge>
+      );
+    }
+    return renderExpireCell(user, t);
+  };
+
   const renderUserActions = (user: UserInfo) => (
     <UserActionsMenu
       user={user}
@@ -1856,12 +2054,19 @@ export default function AdminUsersPage() {
       handlers={{
         onEdit: handleOpenEdit,
         onRenew: (u) => {
+          const blocked = renewalBlockedReason(u);
+          if (blocked) {
+            // 菜单项本身已置灰；这里再拦一次，避免通过其它入口绕过。
+            toast({ title: blocked, variant: "destructive" });
+            return;
+          }
           setSelectedUser(u);
           setRenewMode("renew");
           setRenewPermanent(false);
           setRenewDays("30");
           setRenewOpen(true);
         },
+        onAddDays: openAddDays,
         onCancelPermanent: (u) => {
           setSelectedUser(u);
           setRenewMode("cancelPermanent");
@@ -1970,6 +2175,14 @@ export default function AdminUsersPage() {
                   >
                     <CalendarClock className="mr-2 h-4 w-4" />
                     {translate("adminUsers.copyText.source_117")}</DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={selectedCount === 0 || batchAddDaysBlockedReason() !== ""}
+                    title={batchAddDaysBlockedReason() || undefined}
+                    aria-label={batchAddDaysBlockedReason() || undefined}
+                    onClick={openBatchAddDays}
+                  >
+                    <CalendarPlus className="mr-2 h-4 w-4" />
+                    {t("adminUsers.addDaysAction")}</DropdownMenuItem>
                   <DropdownMenuItem
                     disabled={bulkEnableBlocked}
                     onClick={() => {
@@ -2370,7 +2583,7 @@ export default function AdminUsersPage() {
                     </div>
                     <div>
                       <p className="text-xs text-muted-foreground">{translate("adminUsers.copyText.source_190")}</p>
-                      <p className="mt-1">{renderExpireCell(user, t)}</p>
+                      <p className="mt-1">{renderExpireCellFor(user)}</p>
                     </div>
                   </div>
 
@@ -2473,7 +2686,7 @@ export default function AdminUsersPage() {
                       <td className="px-4 py-3">{getRoleBadge(user.role)}</td>
                       <td className="px-4 py-3">{renderWebStatusBadge(user)}</td>
                       <td className="px-4 py-3">{renderEmbyStatusCell(user)}</td>
-                      <td className="px-4 py-3 text-sm">{renderExpireCell(user, t)}</td>
+                      <td className="px-4 py-3 text-sm">{renderExpireCellFor(user)}</td>
                       <td className="px-4 py-3 text-right">
                         {renderUserActions(user)}
                       </td>
@@ -2672,6 +2885,91 @@ export default function AdminUsersPage() {
         onSubmit={handleRenew}
         isLoading={isActionLoading}
       />
+
+      {/* 添加天数（叠加式续期）：与续期同绑定约束，永久账号请用“设置到期时间” */}
+      <Dialog open={addDaysOpen} onOpenChange={setAddDaysOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <CalendarPlus className="h-4 w-4" />
+              {t("adminUsers.addDaysTitle")}
+            </DialogTitle>
+            <DialogDescription>{t("adminUsers.addDaysDescription")}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            {addDaysTarget && (
+              <p className="min-w-0 break-words text-sm text-muted-foreground">
+                {addDaysTarget.username} · UID {addDaysTarget.uid}
+              </p>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="add-days-input">{t("adminUsers.addDaysLabel")}</Label>
+              <Input
+                id="add-days-input"
+                inputMode="numeric"
+                autoComplete="off"
+                value={addDaysValue}
+                onChange={(event) => setAddDaysValue(event.target.value.replace(/[^\d]/g, "").slice(0, 5))}
+                placeholder="30"
+                aria-describedby="add-days-hint"
+              />
+              <p id="add-days-hint" className="text-xs text-muted-foreground">{t("adminUsers.addDaysHint")}</p>
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setAddDaysOpen(false)} disabled={addDaysLoading}>
+              {t("common.cancel")}
+            </Button>
+            <Button onClick={() => void handleAddDays()} disabled={addDaysLoading}>
+              {addDaysLoading ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <CalendarPlus className="mr-1.5 h-4 w-4" />}
+              {t("adminUsers.addDaysAction")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 批量添加天数：逐条处理，未绑定 Emby / 永久账号会列出失败原因 */}
+      <Dialog open={batchAddDaysOpen} onOpenChange={setBatchAddDaysOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <CalendarPlus className="h-4 w-4" />
+              {t("adminUsers.batchAddDaysTitle")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("adminUsers.batchAddDaysDescription", { count: selectedCount })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="batch-add-days-input">{t("adminUsers.addDaysLabel")}</Label>
+            <Input
+              id="batch-add-days-input"
+              inputMode="numeric"
+              autoComplete="off"
+              value={batchAddDaysValue}
+              onChange={(event) => setBatchAddDaysValue(event.target.value.replace(/[^\d]/g, "").slice(0, 5))}
+              placeholder="30"
+              aria-describedby="batch-add-days-hint"
+            />
+            <p id="batch-add-days-hint" className="text-xs text-muted-foreground">{t("adminUsers.addDaysHint")}</p>
+            <p className="text-xs text-muted-foreground">
+              {t("adminUsers.batchAddDaysLimitHint", { limit: BATCH_ADD_DAYS_MAX_USERS })}
+            </p>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setBatchAddDaysOpen(false)} disabled={batchUserLoading}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              onClick={() => void handleBatchAddDays()}
+              disabled={batchUserLoading || selectedCount === 0 || batchAddDaysBlockedReason() !== ""}
+            >
+              {batchUserLoading ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <CalendarPlus className="mr-1.5 h-4 w-4" />}
+              {t("adminUsers.batchAddDaysConfirmLabel")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 删除用户对话框 */}
       <DeleteUserDialog

@@ -4,6 +4,7 @@ import { Fragment } from "react";
 import {
   Ban,
   CalendarClock,
+  CalendarPlus,
   Edit,
   ExternalLink,
   Key,
@@ -101,6 +102,8 @@ export function UserAvatar({ user }: { user: UserInfo }) {
 export interface UserActionsMenuHandlers {
   onEdit: (user: UserInfo) => void;
   onRenew: (user: UserInfo) => void;
+  /** 在现有到期时间上叠加天数（与续期同绑定约束、永久账号不可用）。 */
+  onAddDays: (user: UserInfo) => void;
   onCancelPermanent: (user: UserInfo) => void;
   onSetExpiry: (user: UserInfo) => void;
   onResetPassword: (user: UserInfo) => void;
@@ -162,6 +165,18 @@ export function UserActionsMenu({
   const isAdmin = user.role === 0;
   const toggleTitle = user.active ? translate("adminUsers.copyText.source_411") : translate("adminUsers.copyText.source_412");
   const toggleDesc = user.active ? translate("adminUsers.copyText.source_413") : translate("adminUsers.copyText.source_414");
+  // 续期 / 添加天数与后端同口径：必须已有真实 Emby 绑定（emby_bound）且不处于 PendingEmby。
+  // 这里不用 EmbyDisabled：EmbyDisabled 只是 Emby 侧镜像，Web 是否被禁用看 Active。
+  const renewBlockedReason = user.pending_emby
+    ? translate("adminUsers.renewPendingEmby")
+    : !user.emby_bound
+      ? translate("adminUsers.renewRequiresEmby")
+      : "";
+  const canRenew = renewBlockedReason === "";
+  const addDaysBlockedReason = isPermanentDateValue(user.expired_at)
+    ? translate("adminUsers.addDaysPermanentBlocked")
+    : renewBlockedReason;
+  const canAddDays = addDaysBlockedReason === "";
 
   return (
     <DropdownMenu>
@@ -175,9 +190,29 @@ export function UserActionsMenu({
           <Edit className="mr-2 h-4 w-4" />
           <MenuTitle title={translate("adminUsers.copyText.source_415")} desc={translate("adminUsers.copyText.source_416")} />
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => handlers.onRenew(user)}>
+        <DropdownMenuItem
+          onClick={() => handlers.onRenew(user)}
+          disabled={!canRenew}
+          title={renewBlockedReason || undefined}
+          aria-label={canRenew ? undefined : renewBlockedReason}
+        >
           <CalendarClock className="mr-2 h-4 w-4" />
-          <MenuTitle title={translate("adminUsers.copyText.source_417")} desc={translate("adminUsers.copyText.source_418")} />
+          <MenuTitle
+            title={translate("adminUsers.copyText.source_417")}
+            desc={renewBlockedReason || translate("adminUsers.copyText.source_418")}
+          />
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => handlers.onAddDays(user)}
+          disabled={!canAddDays}
+          title={addDaysBlockedReason || undefined}
+          aria-label={canAddDays ? undefined : addDaysBlockedReason}
+        >
+          <CalendarPlus className="mr-2 h-4 w-4" />
+          <MenuTitle
+            title={translate("adminUsers.addDaysAction")}
+            desc={addDaysBlockedReason || translate("adminUsers.addDaysActionDesc")}
+          />
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => handlers.onResetPassword(user)}>
           <Key className="mr-2 h-4 w-4" />

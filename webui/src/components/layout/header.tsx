@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { sanitizeImageUrl } from "@/lib/safe-url";
+import { SITE_NAME } from "@/lib/site-config";
 import {
   adminCategoryLabelKeys,
   adminNavItems,
@@ -34,7 +35,7 @@ export function Header() {
   const isAdmin = user?.role === 0;
   const envIcon = process.env.NEXT_PUBLIC_AUTH_ICON_URL?.trim();
   const systemIcon = useMemo(() => sanitizeImageUrl(envIcon), [envIcon]);
-  const displaySiteName = systemInfo?.name || "Twilight";
+  const displaySiteName = systemInfo?.name?.trim() || SITE_NAME;
   const visibleUserNavItems = useMemo(
     () => filterNavItems(userNavItems, systemInfo?.features),
     [systemInfo?.features],
