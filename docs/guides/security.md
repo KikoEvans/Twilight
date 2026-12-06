@@ -179,7 +179,7 @@ Emby 改密的当前 Web 密码证明与个人邮箱验证码证明只启用一�
 ## 10. 日志与审计
 
 - 后端日志统一经 `redactSensitiveText`（`internal/api/runtime_logs.go`）脱敏：`Bearer` 令牌、`key-` 前缀 API Key、以及 `password` / `token` / `secret` 等敏感 key=value（含带引号变体）会被替换为 `[REDACTED]`。
-- 该脱敏在 5xx envelope、panic 日志、配置热重载日志、Git 自动更新输出（含 stderr 里可能出现的 `https://user:PAT@host`）等路径上兜底。
+- 该脱敏在 5xx envelope、panic 日志、配置热重载日志等路径上兜底。
 - 不要在自建日志里打印 Token、密码、密钥原文或完整 `Authorization` 头。
 - 建议保留并审计：管理员关键操作日志、登录失败与封禁日志、API Key 调用轨迹。
 - 设备 / IP 审查有两套来源，勿混淆：**Emby 登录用户**的设备与真实登录 IP 来自 Emby API——`GET /api/v1/admin/emby/device-audit`（`emby_device_audit.go`）按用户聚合：以 `/Devices` 设备清单为基底、用实时 `/Sessions` 的 `RemoteEndPoint`（经 `parseRemoteIP` 剥离端口，覆盖 IPv4/IPv6）补当前 IP 与在线状态，并从 `/System/ActivityLog` 抽取历史登录 IP（离线设备也能审查来源 IP），映射回完整本地账号（网页/Emby/Telegram）。接口会过滤 Twilight 自身连接 Emby 时产生的 `Twilight` / `Twilight Bind` / `twilight-client` 设备与会话，避免把管理面板计入用户、IP 和设备统计；同时会规范化设备名、客户端名和版本等展示字段，解码 `&quot;` 等 HTML 实体并清理异常尾随引号/反斜杠。离线保留设备会按同一 Emby 用户下的设备名、客户端名、客户端版本聚合，保留 `count` 与最新活动时间；在线设备保留实时独立行。`/Devices`、`/Sessions`、活动日志任一来源失败时审查接口降级返回其余来源，并在 `summary` 内标记可用性，避免单个 Emby 子接口异常导致整页不可用。全量 Emby 设备记录清理仅通过定时任务 `cleanup_emby_devices` 执行，默认 `dry_run=true`，实际删除使用官方管理员接口 `DELETE /Devices?Id={DeviceId}`，并自动跳过 Twilight 自身设备和受保护用户设备；设备审查页不提供“清理全部/踢出全部”按钮。前端主入口在「Emby 管理 → 设备 / IP 审查」页签，旧 `/admin/device-audit` 页面仅保留兼容跳转/直达能力；**Web 面板自身**的登录设备记录在本地 `store.Device`（含 UA / `LastIP` / 首末时间 / 信任 / 封禁），登录写入走 `UpdateDevice` 读改写以保留信任/封禁标记，`GET /api/v1/security/login-history` 另有按 IP 的登录历史。
@@ -257,7 +257,7 @@ Emby 改密的当前 Web 密码证明与个人邮箱验证码证明只启用一�
 
 > 纠正：旧文档描述的 Python 时代 `sweep_config_toml` 自动整理、`config_backups/<file>.<timestamp>.<reason>.bak` 命名、单文件 `config.toml.backup`、环境变量 `TWILIGHT_CONFIG_BACKUP_RETENTION` 保留份数裁剪等机制，在当前 Go 后端代码中不存在，已据实改写为上述行为。
 
-## 17. 数据库与自动更新安全
+## 17. 数据库安全
 
 数据库管理（`internal/api/database_admin.go`）：
 
@@ -266,16 +266,6 @@ Emby 改密的当前 Web 密码证明与个人邮箱验证码证明只启用一�
 - 迁移到 PostgreSQL 前先用管理端预检，确认目标连接成功、快照与实体计数符合预期。
 - 运行后端只有 PostgreSQL 一种：`Database.driver` 设为非 postgres 值时后端启动即报错。热重载会在 DSN 变化时重开 store，但监听地址变化仍需重启。
 - 主状态文档（`twilight_state`）之外另有独立表 `twilight_audit_logs`、`twilight_sessions`、`twilight_runtime_logs`、`twilight_playback_records`、`twilight_telegram_roster`、`twilight_telegram_runtime`，同库不同表；其中审计、运行日志、Telegram 花名册和确认游标用于隔离高频小写入，避免放大主状态 JSONB 的 CPU、内存与 I/O 开销。花名册查询和写入均使用参数化 SQL，普通消息缓存严格限制为 4096 项；Telegram 游标只允许单调推进，只有 `getMe` 证明 Bot 身份变化时才能清零，且必须等整个更新批次副作用完成后再确认。
-
-Git 自动更新（`internal/api/system_update.go`）：
-
-- 仅允许完整的 HTTPS 仓库 URL；拒绝非 https scheme、空路径、URL 内携带凭据（userinfo）、以及带 query / fragment 的 URL。分支名经白名单正则校验。
-- 使用 `git pull --ff-only`，不做 rebase / merge / reset。
-- 先执行 dry-run 预检（报告 worktree 是否 dirty）。正式更新时若 worktree 有本地改动，会先 `git stash push --include-untracked` 暂存，拉取后再 `git stash pop` 恢复；恢复出现冲突时会在响应里报告 `stash_conflicts`。
-- 更新响应只返回必要的仓库状态和脱敏诊断，不返回服务器本机项目绝对路径，避免管理员浏览器和前端日志暴露部署目录。
-- 自动更新命令输出与 stderr 经脱敏后才记日志，避免泄漏 `https://user:PAT@host` 形式的凭据。
-
-> 纠正：旧文档称「自动更新默认拒绝 dirty worktree」。当前实现并不拒绝，而是**先 stash 本地改动、拉取、再尝试恢复**。需要长期保留本地补丁时仍建议先提交或合并，避免依赖自动 stash/restore。
 
 ## 18. 签到积分自动续期边界
 
@@ -298,7 +288,6 @@ Git 自动更新（`internal/api/system_update.go`）：
 - [ ] 若启用邮箱验证：SMTP 已用后台「发送测试邮件」验证连通，再开 `[Email].enabled`；强制绑定 `force_bind` 在确认普通账号能正常收码后再开启
 - [ ] `Telegram.ban_on_leave` 已评估：开启前确认 Bot 在每个群有封禁权限，并备好「误封解除」运维流程
 - [ ] 数据库备份 / 恢复 / 迁移预检已在测试环境跑过
-- [ ] Git 自动更新预检显示行为可接受（worktree 状态、stash 策略），且仓库 URL 不含凭据
 - [ ] 关键日志可追溯但不泄密（依赖统一脱敏，自建日志不要打印明文凭据）
 
 ## 双重验证

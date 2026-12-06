@@ -242,7 +242,6 @@ V2 业务模块迁移采用兼容 adapter；未列入 V2 的接口仍使用 `/ap
 | GET | `/api/v1/system/admin/runtime/status` | Admin | Go 进程、主机、数据库与内存状态 |
 | GET | `/api/v1/system/admin/runtime/logs` | Admin | 读取后端内存日志快照 |
 | GET | `/api/v1/system/admin/runtime/logs/stream` | Admin | SSE 实时后端日志流 |
-| POST | `/api/v1/system/admin/update` | Admin | Git 自动更新与可选 systemd 重启调度 |
 | GET | `/api/v1/system/admin/database/status` | Admin | 当前数据库状态 |
 | GET | `/api/v1/system/admin/database/backups` | Admin | 数据库备份列表 |
 | GET | `/api/v1/system/admin/database/backups/{name}` | Admin | 查看指定数据库备份详情 |
@@ -377,7 +376,7 @@ V2 用户端媒体资源（WebUI 媒体页使用）：
 | POST | `/api/v1/admin/users/registration-queue/grant-entitlement-and-clear` | Admin | 批量授予资格并清空注册队列 |
 | POST | `/api/v1/admin/users/{uid}/registration-entitlement` | Admin | 授予指定用户注册资格 |
 | POST | `/api/v1/admin/users/sync-bindings` | Admin | 同步绑定状态 |
-| POST | `/api/v1/admin/users/{uid}/renew` | Admin | 管理员为用户续期 |
+| POST | `/api/v1/admin/users/{uid}/renew` | Admin | 管理员为用户续期；要求目标用户已绑定 Emby（否则 409 `RENEW_REQUIRES_EMBY`） |
 | POST | `/api/v1/admin/users/{uid}/cancel-permanent` | Admin | 取消永久有效：把到期时间绝对覆盖为 `now + days*86400`。**忽略请求体里的 `permanent` / 负 `days`**，不会因此设成永久 |
 | POST | `/api/v1/admin/users/{uid}/reset-password` | Admin | 重置用户密码 |
 | POST | `/api/v1/admin/users/{uid}/kick` | Admin | 将用户踢下线 |
@@ -432,7 +431,8 @@ V2 用户端媒体资源（WebUI 媒体页使用）：
 | PUT/DELETE | `/api/v2/admin/users/{uid}` | Admin | V2 更新或删除用户；沿用原子权限、保护账号和 Emby 清理规则 |
 | POST | `/api/v2/admin/users/{uid}/disable` | Admin | V2 禁用用户 |
 | POST | `/api/v2/admin/users/{uid}/enable` | Admin | V2 启用用户 |
-| POST | `/api/v2/admin/users/{uid}/renew` | Admin | V2 管理员续期用户；`days=-1` 表示永久 |
+| POST | `/api/v2/admin/users/{uid}/renew` | Admin | V2 管理员续期用户；`days=-1` 表示永久。**要求目标用户已绑定 Emby**（非仅 pending 资格），否则 409 `RENEW_REQUIRES_EMBY` |
+| POST | `/api/v2/admin/users/{uid}/add-days` | Admin | V2 在 `max(now, ExpiredAt)` 上叠加 `days`（1-36500）；与续期相同的 Emby 绑定要求；永久账号返回 409 `USER_EXPIRY_PERMANENT` |
 | POST | `/api/v2/admin/users/{uid}/emby/enable` | Admin | V2 启用用户 Emby 账号 |
 | POST | `/api/v2/admin/users/{uid}/emby/disable` | Admin | V2 禁用用户 Emby 账号 |
 | POST | `/api/v2/admin/users/{uid}/force-unbind` | Admin | V2 强制解除本地 Emby 绑定 |
@@ -574,7 +574,7 @@ V2 用户端媒体资源（WebUI 媒体页使用）：
 | ---- | ---- | ---- | ---- |
 | POST | `/api/v1/batch/users/disable` | Admin | 批量禁用用户 |
 | POST | `/api/v1/batch/users/enable` | Admin | 批量启用用户 |
-| POST | `/api/v1/batch/users/renew` | Admin | 批量续期用户 |
+| POST | `/api/v1/batch/users/renew` | Admin | 批量续期用户；未绑定 Emby 的目标逐条返回 `RENEW_REQUIRES_EMBY` |
 | POST | `/api/v1/batch/users/delete` | Admin | 批量删除用户 |
 | POST | `/api/v1/batch/users/emby/disable` | Admin | 批量禁用用户的 Emby 账号 |
 | POST | `/api/v1/batch/users/emby/enable` | Admin | 批量启用用户的 Emby 账号 |
@@ -751,7 +751,8 @@ V2 用户端媒体资源（WebUI 媒体页使用）：
 | POST | `/api/v2/admin/users/batch/enable` | Admin | 批量启用 Web 账号，`confirm=BATCH_ENABLE_USERS`；返回 `{success:[uid], failed:[{uid,code,message}], selected_all, metadata}` |
 | POST | `/api/v2/admin/users/batch/disable` | Admin | 批量禁用 Web 账号，`confirm=BATCH_DISABLE_USERS`；**禁用成功后会同步关停该用户的远端 Emby 账号**，关停失败则整条记为失败 |
 | POST | `/api/v2/admin/users/batch/delete` | Admin | **危险**批量删除，`confirm=BATCH_DELETE_USERS`；`delete_emby` 默认 true（先删远端 Emby 再删本地，404 视为已删），可用 body 或 `?delete_emby=false` 关闭；禁止删除当前登录管理员 |
-| POST | `/api/v2/admin/users/batch/renew` | Admin | 批量续期，`confirm=BATCH_RENEW_USERS`；**只支持 `uids`，不支持 `select_all`**；`days` 默认 30、须 >0 且 ≤36500；续期会重新激活被过期自禁的账号 |
+| POST | `/api/v2/admin/users/batch/renew` | Admin | 批量续期，`confirm=BATCH_RENEW_USERS`；**只支持 `uids`，不支持 `select_all`**；`days` 默认 30、须 >0 且 ≤36500；续期会重新激活被过期自禁的账号。**要求每个目标用户已绑定 Emby**，未绑定用户逐条返回 `RENEW_REQUIRES_EMBY`，不整批失败 |
+| POST | `/api/v2/admin/users/batch/add-days` | Admin | 批量添加天数，`confirm=BATCH_ADD_DAYS`；在 `max(now, ExpiredAt)` 上叠加。`days` 是批级参数：缺失/0/负数/>36500/非整数（如 `1.5`）→ 整批 400 `ADD_DAYS_INVALID`；只有未绑定 Emby → `RENEW_REQUIRES_EMBY`、永久账号 → `USER_EXPIRY_PERMANENT` 按 uid 逐条失败，其余照常成功 |
 | POST | `/api/v2/admin/users/batch/emby-enable` | Admin | 批量启用 Emby 账号（不改 Web 状态），`confirm=BATCH_EMBY_ENABLE`；`select_all` 时强制收窄为"已绑 Emby"；Web 已禁用/过期返回 409 |
 | POST | `/api/v2/admin/users/batch/emby-disable` | Admin | 批量停用 Emby 账号，`confirm=BATCH_EMBY_DISABLE`，目标规则同上 |
 | POST | `/api/v2/admin/users/batch/emby-grant-all-libraries` | Admin | 批量授予全部媒体库，`confirm=BATCH_EMBY_GRANT_ALL_LIBRARIES`；远端 Emby 管理员账号跳过（`skipped_remote_admin`） |
@@ -788,7 +789,6 @@ V2 用户端媒体资源（WebUI 媒体页使用）：
 | POST | `/api/v2/admin/whitelist` | Admin | 创建白名单用户：`username` 必填，可选 `email`、`telegram_id`；系统生成 `Twilight-` + 14 位随机密码，角色 `RoleWhitelist`、到期设为永久。明文密码只在此次响应中出现 |
 | POST | `/api/v2/admin/developer-mode/activate` | Admin | **开关式**切换全局开发者模式：当前开启则关闭。`code` 须为 `DEBUGMODE`，`password` 须为当前管理员密码；返回 `{enabled, scope:"global_server_gate", features:[...]}` |
 | GET | `/api/v2/admin/export/users` | Admin | 导出全量用户 CSV。直接返回 `text/csv` 附件（**非标准 JSON envelope**），表头 `uid,username,email,role,active,emby_id,telegram_id,expired_at` |
-| POST | `/api/v2/admin/system/update` | Admin | 从 git 仓库自助更新并可选重启。**仓库 URL 不接受请求体覆盖**，只取配置 `SystemUpdateRepoURL`（为空则安全失败）；可选 `branch`、`restart_services`、`dry_run`、`allow_dirty` |
 | POST | `/api/v2/admin/telegram/kick-unbound` | Admin | **高危**在群组/频道中踢出"无绑定账号的群成员"（原因分 `no_account` / `no_emby` / `disabled`）；非 dry_run 需 `confirm=KICK_UNBOUND_OK`，`max_per_run` 默认 200（1–500）；管理员、白名单、已绑定用户与远端 TG 管理员/机器人一律跳过 |
 | POST | `/api/v2/admin/telegram/rejoined-users/enable` | Admin | 批量重新启用"重新加群的老用户"：`confirm=ENABLE_REJOINED_OK`；已过期跳过，开启 `TelegramRequireMembership` 时会校验仍在必需群组内 |
 | POST | `/api/v2/apikey/key/disable` | API Key | 用 Key 自身凭证禁用**当前这把 Key**（无需传 ID、无需额外权限）；具名 Key 走 `UpdateAPIKey`，否则回退关闭用户的 legacy API Key 开关 |

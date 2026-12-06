@@ -169,7 +169,6 @@ docker compose ps
 | `Database.postgres_host` | `postgres` | 服务名即 hostname |
 | `Redis.redis_url` | `redis://redis:6379/0` | 服务名即 hostname |
 | `API.host` | `0.0.0.0` | 监听所有接口 |
-| `SystemUpdate.auto_update_enabled` | `false` | Docker 通过镜像更新 |
 
 ### 宿主机目录与后台配置管理
 
@@ -389,7 +388,6 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 - [ ] `session_cookie_secure` 设为 `true`（HTTPS 部署）
 - [ ] `cors_origins` 策略符合部署预期：留空/`*` 为兼容模式，限制模式填写明确 HTTPS 域名
 - [ ] `trusted_proxy_cidrs` 已配置可信反代 CIDR
-- [ ] `SystemUpdate.auto_update_enabled` 设为 `false`（Docker 不需要）
 - [ ] 反向代理已配置 HTTPS 和 HSTS
 - [ ] 数据库备份已配置（pg_dump cron 或内置备份）
 - [ ] 文件卷 (`uploads`, `backups`) 已规划备份

@@ -42,6 +42,10 @@
 
 创建求片必须通过 `store.CreateMediaRequestWithOptions` 完成。用户活跃求片上限、全站活跃求片上限、同源同季活跃求片去重和插入必须在 store 的同一把写锁内完成，避免多个并发请求同时通过 handler 预检后超额写入。
 
+- **求片不要求绑定 Telegram。** 未绑定 Telegram 的账号可以正常提交、查看和删除自己的求片；创建路径不再返回 `MEDIA_REQUEST_TG_REQUIRED`（该错误码仅为旧客户端映射保留，服务端不再从创建路径发出）。创建记录里的 `telegram_id` 为 0 是合法状态。
+- **提交通知尽力而为。** 创建成功后会尝试给申请人推送一条 Telegram 确认消息（标题、来源、单号）。只有"申请人已绑定 Telegram + Bot 已启用且配置 Token + 全局 `notification_enabled` 开启"三者同时成立时才发送；否则**显式跳过**并写运行日志 `media request notification skipped`，`reason` 为 `telegram_unbound` / `telegram_unavailable` / `notifications_disabled`。跳过与发送失败都不会影响求片创建结果，也不写审计（通知是副作用）。
+- 通知发送在独立 goroutine 内完成，带 panic 恢复与 10 秒上限，不会阻塞创建响应，也不会把 `telegram_id=0` 交给 Telegram API。
+
 管理员创建求片时仍不受全站活跃队列上限约束，便于在普通用户队列占满时处理紧急情况；该豁免只影响全站上限，不绕过重复活跃求片检查。
 
 ## 更新语义

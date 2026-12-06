@@ -228,7 +228,6 @@ JSON 请求体只能包含一个 JSON 值，值后只允许空白字符与 EOF�
 | `EMBY_CAPACITY_REACHED` | Emby 用户数达上限 |
 | `CODE_EMPTY` / `CODE_INVALID` | 卡码为空 / 无效或过期 |
 | `SCHEDULER_JOB_NOT_FOUND` / `SCHEDULER_JOB_RUNNING` | 定时任务不存在 / 正在运行 |
-| `UPDATE_*` | Git 自动更新相关（仓库 / 分支 / git 缺失 / 重启失败等） |
 | `RATE_LIMITED` / `RATE_GLOBAL_LIMITED` | 端点级限流 / 全局每分钟总量限流 |
 | `SECURITY_IP_BLACKLISTED` | 来源 IP 在黑名单中 |
 | `ROUTE_NOT_FOUND` / `ROUTE_METHOD_NOT_ALLOWED` | 路由不存在 / 方法不允许 |
@@ -932,7 +931,7 @@ curl -X POST "http://localhost:5000/api/v1/admin/users/123/disable" \
 
 管理员解绑 / 强制解绑属于管理员特权操作，会先禁用远端 Emby 账号，再清空本地绑定字段；远端存在但禁用失败时不会清本地绑定。该操作不会清除用户记录上的 `emby_grant_locked`。因此被解绑用户若原本来自注册码、后台授予、Telegram 授予或自助创建，仍不能通过自助解绑/自助开通流程重复创建 Emby 账号。
 
-#### 续期用户 / 取消永久
+#### 续期用户 / 添加天数 / 取消永久
 
 `POST /admin/users/{uid}/renew` — 管理员为指定用户续期。`days=-1` 表示永久，`days=0` 按 30 天处理。请求体：
 
@@ -940,7 +939,22 @@ curl -X POST "http://localhost:5000/api/v1/admin/users/123/disable" \
 { "days": 30 }
 ```
 
-`POST /admin/users/{uid}/cancel-permanent` — 取消永久授权。与 `/set-expiry` 共用绝对覆盖逻辑，但强制非永久：请求体里的 `permanent:true` / 负 `days` 会被忽略，到期时间必定变成 `now + days*86400`。需要把号改成永久请用 `/set-expiry` 传 `permanent:true`。
+续期（含 `days=-1` 永久续期）要求目标用户**已绑定 Emby**（`EmbyID` 非空且不是仅持有 `PendingEmby` 待开通资格）：未绑定返回 `409 RENEW_REQUIRES_EMBY`，不修改用户数据、不写成功审计。批量续期对未绑定用户逐条返回同一错误码，已绑定用户照常续期。**永久账号续期保持永久**（单用户 `max(now, ExpiredAt)` 与批量路径一致，不会被改写成有限期），并按续期语义复位启用状态。自助续期、`type=2` 续期码与签到积分续期沿用同一约束；注册/白名单码发放 `PendingEmby` 资格不受影响。
+
+`POST /api/v2/admin/users/{uid}/add-days` — 在 `max(now, ExpiredAt)` 之上叠加 N 天（与管理员续期的叠加语义一致，独立入口便于 UI 表达）。请求体：
+
+```json
+{ "days": 30 }
+```
+
+- `days` 必须是 1-36500 的整数，否则返回 `400 ADD_DAYS_INVALID`。整数口径是严格的：JSON 小数（如 `1.5`）、`"1.5"`、布尔值等一律 400，不会被截断成 1 天；整值小数（`30.0`）与纯整数字符串（`"30"`）按整数接受。
+- 与续期相同的 Emby 绑定要求：未绑定返回 `409 RENEW_REQUIRES_EMBY`。
+- **永久账号**（`ExpiredAt` 为永久哨兵，含 `-1` 与 `permanentExpiryUnix`）返回 `409 USER_EXPIRY_PERMANENT`，不会静默 no-op 或把永久改成有限期；如需改为有限期请使用 `/set-expiry` 绝对覆盖。
+- 成功后在同一次状态写入中更新 `ExpiredAt` 并按 `renewExpiryAndReactivate` 规则恢复账号启用状态，写 `admin_add_days` 审计。
+
+`POST /api/v2/admin/users/batch/add-days` — 批量添加天数，`confirm=BATCH_ADD_DAYS`，最多 200 个 `uids`；响应复用批量结果结构（`success` / `failed[{uid,code,message}]` / `metadata`）。`days` 是**批级参数**：缺失、0、负数、`>36500` 或非整数（如 `1.5`）在进入逐用户处理前直接整批 `400 ADD_DAYS_INVALID`，不会按 uid 逐条返回。只有逐用户才能判定的条件按 uid 失败：未绑定 Emby → `RENEW_REQUIRES_EMBY`、永久账号 → `USER_EXPIRY_PERMANENT`，其余用户照常成功，不整批失败。
+
+`POST /admin/users/{uid}/cancel-permanent` — 取消永久授权。与 `/set-expiry` 共用绝对覆盖逻辑，但强制非永久：请求体里的 `permanent:true` / 负 `days` 会被忽略，到期时间必定变成 `now + days*86400`。需要把号改成永久请用 `/set-expiry` 传 `permanent:true`。`/set-expiry` 与 `/cancel-permanent` 是显式的绝对到期时间覆盖，不受“续期必须绑定 Emby”限制。
 
 #### 重置密码
 
@@ -1318,7 +1332,7 @@ WebUI Telegram 管理页面改用 `/api/v2/admin/config/schema`、`/api/v2/admin
 | ---- | ---- |
 | `id` / `name` / `description` | 任务标识、名称与说明 |
 | `manual_only` | 手动专用任务，永远不会自动入队 |
-| `enabled` | 任务定义是否允许自动执行（`system_auto_update` 另受 `SystemUpdate.auto_update_enabled` 控制） |
+| `enabled` | 任务定义是否允许自动执行 |
 | `trigger_spec` | 当前生效的触发规则，结构同下方 PUT 请求体 |
 | `default_trigger_spec` | config.toml 算出的默认值（用于"恢复默认"按钮显示） |
 | `is_custom` | 是否已被管理员覆盖（true 时前端显示"已自定义"徽章） |
@@ -1365,7 +1379,6 @@ WebUI Telegram 管理页面改用 `/api/v2/admin/config/schema`、`/api/v2/admin
 | `enforce_group_membership` | 群成员巡检：退群停用 / 封禁，回群自动启用（只处理因退群停用的账号，并恢复随之停用的 Emby）。群组层级错误或拟停用人数超过熔断阈值时整轮中止 | 每日 03:10（`group_membership_check_time`） | 是 | 支持；另有 `breaker_percent` / `breaker_max` |
 | `check_telegram_bindings` | 统计重复 Telegram 绑定 | 每日 03:20（`telegram_bindings_check_time`） | 否 | — |
 | `auto_backup_database` | 数据库备份，只保留最近 `keep` 份自动备份，手动备份不受影响 | 每日 04:15（`auto_backup_time`），需 `Scheduler.auto_backup_enabled`；手动执行不受开关限制 | 否 | — |
-| `system_auto_update` | git 拉取更新并选择性重启 | 由 `SystemUpdate` 设置决定，默认关闭 | — | — |
 | `cleanup_unused_uploads` | 删除未被引用的上传文件 | 每日 02:20（`cleanup_unused_uploads_time`） | 否 | — |
 | `cleanup_audit_logs` | 按天数 / 条数裁剪稽核日志，并写一笔 `prune_audit_logs` | 每日 04:30（`cleanup_audit_logs_time`），需 `AuditLog.auto_cleanup_enabled` | 否 | — |
 | `cleanup_ticket_images` | 清理已关闭工单的过期图片 | 每日 04:45（`cleanup_ticket_images_time`） | 否 | — |
@@ -1809,28 +1822,13 @@ WebUI 迁移页面使用 `/api/v2/admin/migration/status`、`/api/v2/admin/migra
 - 导入失败会回滚 PostgreSQL 事务、已写入资源和已应用的配置；活动 session 不在归档中，也不会从源实例复制。
 - 后端拒绝 Zip Slip、绝对路径、反斜杠、重复条目、符号链接、非普通文件、超大文件、超多文件和不支持的命名空间。
 
-### 10.16 Git 自动更新
+### 10.16 Git 自动更新（已完全移除）
 
-`POST /system/admin/update`
+管理员在线更新接口与调度任务均已移除：`POST /system/admin/update` 不再注册，`system_auto_update` 不再出现在调度任务目录，也不会执行任何 git fetch/pull/checkout 或服务重启。
 
-- 说明：从 HTTPS Git 仓库拉取指定分支。默认拒绝 dirty worktree，使用 `git pull --ff-only`，不会 reset/rebase/merge。
-- 认证：管理员（`AuthAdmin`）
-- 请求体：
+`SystemUpdate` 配置字段已从 Config 删除，旧 `config.toml` 中该段会作为未知键被忽略，不影响启动；不存在任何配置组合可以重新启用自动更新。
 
-```json
-{
-  "repo_url": "https://github.com/Prejudice-Studio/Twilight.git",
-  "branch": "golang",
-  "dry_run": true,
-  "restart_services": true
-}
-```
-
-- 安全约束：仓库 URL 不允许携带凭据；分支名只允许安全字符；`dry_run` 只做预检；返回的仓库地址和命令输出会脱敏，且不会返回服务器部署目录等本机绝对路径。
-- 重启策略：只有 commit 实际变化且请求 `restart_services=true` 时才调度重启；优先使用 `systemd-run --on-active=2` 延迟重启 `twilight`、`twilight-bot`、`twilight-scheduler`，失败时回退为后台 `systemctl restart`。
-- 响应字段：`updated` 表示 commit 是否变化，`restart_requested` 表示请求是否要求重启，`restart_scheduled` 表示是否成功安排重启，`restart_method` 表示使用的调度方式。
-
-### 10.16 测试 Telegram Bot 连通性
+### 10.17 测试 Telegram Bot 连通性
 
 `POST /system/admin/bot/test`
 
@@ -1857,14 +1855,14 @@ WebUI 迁移页面使用 `/api/v2/admin/migration/status`、`/api/v2/admin/migra
 }
 ```
 
-### 10.17 获取全部路由列表
+### 10.18 获取全部路由列表
 
 `GET /system/admin/apis`
 
 - 说明：获取后端注册的全部路由列表。
 - 认证：管理员（`AuthAdmin`）
 
-### 10.18 开发者模式与 JS 沙箱
+### 10.19 开发者模式与 JS 沙箱
 
 `POST /admin/developer-mode/activate`
 

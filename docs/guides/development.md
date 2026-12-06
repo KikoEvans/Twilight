@@ -323,7 +323,7 @@ Twilight 不对 Cookie 鉴权的变更类请求做 CSRF 令牌校验，也不做
 - 旧部署迁移应使用显式的一次性导入流程，不应在启动时隐式修改或猜测旧业务数据。
 - 管理员身份只来自配置文件：启动时 `applyConfiguredAdmins` 会按 `config.toml` 的 `admin_uids` / `admin_usernames`（大小写不敏感）把匹配到的用户提升为管理员并置为 active；注册时命中同一配置列表的账号也会被提升。默认不配置时列表为空，没有任何账号是管理员。已移除「空库首注册者无条件成为管理员」通道，避免部署窗口期被陌生人抢注提权。
 - 首次部署使用网页初始化向导：先在 `config.toml` 任意结构块临时写入 `setup_mode = true` 或 `SetupMode = true`；`GET /api/v1/setup/status` 仅在该标记启用、用户数为 0 且没有管理员配置时返回可用；`POST /api/v1/setup/complete` 需要 `X-Twilight-Client: webui` 与 `X-Twilight-Intent: complete-setup`，成功后创建管理员、写入 `[Admin].usernames`、移除 setup 标记并永久关闭入口。
-- `admin_uids` / `admin_usernames`、网页初始化 `setup_mode` / `SetupMode` 标记以及 `[SystemUpdate].repo_url` 都禁止经普通网页配置接口（schema / 原始 TOML 保存）持久改写：保存时提交值会被剥离、重渲染丢弃或就地还原为磁盘原值，只能由运维在配置文件 / 环境变量侧设定。初始化向导是唯一网页侧一次性写入管理员名单的例外，并受显式 setup 标记 + 空系统硬门控保护。
+- `admin_uids` / `admin_usernames` 与网页初始化 `setup_mode` / `SetupMode` 标记禁止经普通网页配置接口（schema / 原始 TOML 保存）持久改写：保存时提交值会被剥离、重渲染丢弃或就地还原为磁盘原值，只能由运维在配置文件 / 环境变量侧设定。初始化向导是唯一网页侧一次性写入管理员名单的例外，并受显式 setup 标记 + 空系统硬门控保护。
 
 ## Docker 本地开发
 
@@ -386,9 +386,9 @@ cd webui && BACKEND_URL=http://127.0.0.1:5000 pnpm dev
 - **新增路由必须同步文档**：`scripts/check_docs_drift.go` 会扫描 `internal/api/routes.go`（v1）与 `internal/api/routes_v2.go`（v2），任一条端点没在 `docs/*.md` 出现过，本地运行 `go run ./scripts/check_docs_drift.go` 就会失败。v1 与 v2 路径是不同字符串，只写 v1 不算 v2 已文档化。极个别内部端点可在 `a.add` 行尾加 `// docs:skip` 豁免；历史欠账才写进 `scripts/docs_drift_baseline.txt`（该 baseline 只允许变小，条目被文档化后 lint 会要求删除）。
 - **新增前端调用点要对账**：`scripts/check-frontend-v2-coverage.py` 把 `webui/src/lib/api.ts` 的调用点与 `routes_v2.go` 逐条比对，未注册的 V2 路径会被报出来。
 
-### Git 更新与 systemd 约定
+### systemd 部署约定
 
-- 管理员 Git 更新接口（`/api/v1/system/admin/update`）支持 `dry_run` 预检，默认拒绝脏工作区；实现保持 `exec.Command` 参数化调用，禁止 shell 字符串拼接。响应不得返回服务器本机项目绝对路径；仓库地址、命令输出和错误信息必须经过凭据脱敏。
+- 在线更新与调度自动更新均已完全移除；`SystemUpdate` 配置段不再解析，旧配置中的该段会被忽略。系统升级通过重新部署二进制完成，不再由进程自行 git pull。
 - systemd 安装前先执行 `sudo bash deploy/setup-systemd.sh --dry-run`。脚本会检测路径、配置、二进制、用户 / 组、端口、空白与 `%` 等 systemd 特殊字符，以及旧 Python 版 Twilight 的 unit。
 - 部署的 unit 必须指向 `bin/twilight`，不要重新引入旧后端启动命令。
 
